@@ -158,7 +158,7 @@ def entries(cfg: Settings, catalog: Catalog):
     example = cfg.mode == "fixture" and not cfg.jira_url
     git_example = cfg.mode == "fixture" and not cfg.gitlab_url
     jira_fields = [
-        ref("JIRA_BOARD", True, "全员工作台只读模式", "true")
+        ref("JIRA_BOARD", True, "项目成员只读模式", "true")
         if cfg._board_site
         else ref("MODE", cfg.mode == "jira", "启用 Jira 工作台或 Jira 只读模式", "jira"),
         ref(

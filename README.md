@@ -1,12 +1,14 @@
 # Seal · 个人工作台
 
-**v0.9.1 · Google Gemini 接入**　[Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
+**v0.10.0 · 多项目 Jira 工作台**　[Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
 
 在 Mac 上运行 [Seal.command](scripts/Seal.command) 可将 main 分支下载到 `~/Project/FDE/DD/SealCode`，并在以后的启动中检查更新。前端已经构建好。首次运行前请停止旧版服务。脚本会从同级的 `Seal0.8.0` 目录导入 `.env` 和 `.data`。后续运行只更新代码和依赖。
 
 **使用 Gemini**　在本机打开 [Gemini 配置](http://127.0.0.1:3000/?view=connections&setup=gemini)，启用模型服务并保存 [Google AI Studio API Key](https://aistudio.google.com/apikey)。读取模型目录，选好默认型号后再次保存。在配置中心按项目授权、按任务设置路由。已有的首选与备用模型保持不变。[配置与验证方法](docs/connections.md#gemini)
 
-接通 Jira 后，首页按项目汇总最近三个自然日新建的全员事项，支持切换项目、按状态筛选、搜索和打开 Jira 原文。真实成员台账和工作流仍按项目授权。未接入时保留 7 天模拟数据。
+接通 Jira 后，[工作台](http://127.0.0.1:3000/)默认汇总全部已配置项目近三个自然日的新建事项。每个项目只统计已配置且获授权的成员，支持按项目、负责人和状态筛选。点击「处理」可重新核验单条 Jira，进入手动处理、Seal 辅助或工作流。未接入 Jira 的演示环境保留 7 天模拟数据。
+
+在[项目管理](http://127.0.0.1:3000/?view=connections&setup=projects)添加项目时，本机 Jira 接入默认选中 FMS 组的全部活跃成员。可在[人员管理](http://127.0.0.1:3000/?view=connections&setup=people)调整。详见[名单与升级说明](docs/upgrade.md#默认工作台)。
 
 **工作流业务节点**　从「工作流 → 交付跟进 → 试运行」体验 Jira、GitLab、条件分支、模型分析、审批和飞书通知。真实通知默认关闭。详见[业务节点实战](docs/business-workflow.md)。
 
@@ -54,7 +56,7 @@ uv run start.py
 
 9. 在「工作流」选择「高优风险跟进」，试运行时切换高优先级、普通优先级和未知三种样例。退出推演后点「发布」，再选择一条示例事项运行。
 
-**接入边界**　外部模型默认关闭。英国 POF 支持 Jira Cloud 或 Data Center 手动只读，需单独配置并做同账号对照验收。新增项目可在首页只读查看真实 Jira，成员台账仍为模拟。工作流支持单个 MR 元数据核验、原发起人审批和独立开启的飞书通知。当前没有 Jira 或 GitLab 写入、代码评审、定时任务和版本封板。项目分析、日报周报、产品方案及版本管理属于后续规划。
+**接入边界**　外部模型默认关闭。已授权项目共用 Jira 连接，按各自的成员范围隔离台账、处理记录和工作流。工作流能核验 Jira 和获授权的单个 MR。真实飞书通知仍限英国 POF 团队或其手工接入，需独立启用、逐次审批和确认。当前没有 Jira 或 GitLab 写入、代码评审、定时任务和版本封板。项目分析、日报周报、产品方案及版本管理属于后续规划。
 
 [配置与部署、源码导读、验证方法](docs/first-release.md) · [环境变量模板](.env.example) · [后端测试](tests/) · [浏览器测试](apps/web/tests/)
 

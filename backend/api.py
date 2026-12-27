@@ -83,7 +83,7 @@ def create_app(
     async def lifespan(app):
         if (
             cfg.seed
-            and cfg.mode == "fixture"
+            and not cfg.jira_home
             and not directory.read().revision
             and not ledger.history(1)
         ):
@@ -108,7 +108,7 @@ def create_app(
             thread.join(timeout=3)
         db.engine.dispose()
 
-    app = FastAPI(title="Seal", version="0.9.1", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Seal", version="0.10.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.ledger = ledger
     app.state.pilot_scope = (
         scoped(cfg, directory.read().project(cfg.project)).namespace if pilot else None
@@ -144,7 +144,7 @@ def create_app(
             and req.url.path != "/api/v1/local"
             and not req.url.path.startswith(("/api/v1/local/models/", "/api/v1/connections/"))
         ):
-            return problem(503, "英国 POF 连接中断，请在本机配置中重新连接。")
+            return problem(503, "Jira 连接中断，请在本机配置中重新连接。")
         resp = await call_next(req)
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["Referrer-Policy"] = "no-referrer"
@@ -182,8 +182,7 @@ def create_app(
 
     @app.post("/api/v1/settings/fms")
     def fms_members(body: RefreshRoster, project: str = cfg.project) -> Roster:
-        if project != cfg.project:
-            raise Problem(403, "仅英国 POF 可获取 FMS 名单")
+        directory.read().project(project)
         return directory.refresh_roster(body.revision)
 
     @app.post("/api/v1/settings")
@@ -322,7 +321,9 @@ def create_app(
             if settings.mode == "fixture"
             else ("Jira Data Center" if settings.jira_auth_mode == "bearer" else "Jira Cloud"),
             projects={p.key: p.name for p in data.projects},
-            member_roles={m.account: m.role for m in current.members},
+            member_roles={
+                m.account: m.role for m in current.members if m.account in settings.people
+            },
             source=settings.mode,
             people=settings.people,
             project=settings.project,

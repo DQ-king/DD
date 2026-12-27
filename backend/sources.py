@@ -109,13 +109,25 @@ class JiraCloudSource:
         c = self.cfg
         people = ",".join(f'"{p}"' for p in sorted(query.assignees or c.people))
         kinds = ",".join(sorted(query.kinds or c.kinds))
-        group_filter = (
-            f'AND (assignee = "{c.jira_account}" OR assignee in (membersOf(FMS))) '
-            if c._team
-            else ""
-        )
-        extra = f"issuetype in ({kinds}) AND assignee in ({people}) {group_filter}"
+        clauses = []
+        if kinds:
+            clauses.append(f"issuetype in ({kinds})")
+        if query.issue_key:
+            clauses.append(f'key = "{query.issue_key}"')
+        if not self.group_search(query):
+            clauses.append(f"assignee in ({people})")
+        if c.uses_fms:
+            owner = f'assignee = "{c.jira_account}" OR ' if c._team else ""
+            clauses.append(f"({owner}assignee in (membersOf(FMS)))")
+        extra = " AND ".join(clauses) + " AND "
         return self._params(query, cursor, c.project, extra)
+
+    def group_search(self, query):
+        # Large FMS lists can exceed proxy GET limits. Still enforce the selected IDs locally.
+        return (
+            self.cfg.uses_fms
+            and sum(len(k) + 8 for k in (query.assignees or self.cfg.people)) > 4000
+        )
 
     def _params(self, query, cursor, project, extra=""):
         c = self.cfg
@@ -149,7 +161,7 @@ class JiraCloudSource:
         dc = c.jira_auth_mode == "bearer"
         if dc and c.project not in c.allowed_jira_projects:
             raise ReadFailure("项目不在授权范围")
-        return self._page(self.params(query, None if dc else cursor), cursor, self.parse)
+        return self._page(self.params(query, None if dc else cursor), cursor, self.parser(query))
 
     def _page(self, params, cursor, parse):
         c = self.cfg
@@ -192,6 +204,7 @@ class JiraCloudSource:
                 or data.get("errorMessages")
             ):
                 raise ReadFailure()
+            rows = [row for issue in issues if (row := parse(issue)) is not None]
             if dc:
                 start, total = data["startAt"], data["total"]
                 if (
@@ -205,7 +218,7 @@ class JiraCloudSource:
                     raise ReadFailure("无法确认 Data Center 分页边界")
                 end = start + len(issues)
                 return Page(
-                    [parse(issue) for issue in issues],
+                    rows,
                     f"{end}:{total}" if end < total else None,
                 )
             if token is not None and (not isinstance(token, str) or not token or len(token) > 8192):
@@ -214,17 +227,42 @@ class JiraCloudSource:
                 token and data.get("isLast") is True
             ):
                 raise ReadFailure("无法确认 Jira 分页边界")
-            return Page([parse(issue) for issue in issues], token)
+            return Page(rows, token)
         except httpx.HTTPError:
             raise ReadFailure("Jira 连接失败或超时", True) from None
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ReadFailure() from None
 
+    def parser(self, query, *, board=False):
+        if not board and not self.group_search(query):
+            return self.parse
+        selected = set(query.assignees or self.cfg.people)
+        identity = "name" if self.cfg.jira_auth_mode == "bearer" else "accountId"
+
+        def filtered(issue):
+            fields = issue["fields"]
+            if fields["project"]["key"] != self.cfg.project or not issue["key"].startswith(
+                self.cfg.project + "-"
+            ):
+                raise ReadFailure("项目标识不一致，已隔离此项目")
+            if (fields["assignee"] or {}).get(identity) not in selected:
+                return None
+            if (
+                board
+                and not self.cfg._any_jira_type
+                and str(fields["issuetype"]["id"]) not in self.cfg.kinds
+            ):
+                return None
+            return self.parse(issue)
+
+        return filtered
+
     def parse(self, issue):
         fields = issue["fields"]
         owner = fields["assignee"]["name" if self.cfg.jira_auth_mode == "bearer" else "accountId"]
-        kind = fields["issuetype"]["id"]
-        return self._row(issue, kind, owner, self.cfg.kinds[kind], self.cfg.people[owner])
+        kind = str(fields["issuetype"]["id"])
+        label = fields["issuetype"]["name"] if self.cfg._any_jira_type else self.cfg.kinds[kind]
+        return self._row(issue, kind, owner, label, self.cfg.people[owner])
 
     def _row(self, issue, kind, owner, type_name, assignee):
         fields = issue["fields"]

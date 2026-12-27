@@ -1,13 +1,16 @@
-"""A read-only board. Never create ledger cases or workflow evidence for these rows."""
+"""Read-only project dashboard. Materialize evidence only on an explicit single-issue query."""
 
-import re
 import time
 from datetime import date, datetime, timedelta
 
 from .contracts import Closed, Fact, Problem, Query
-from .domain import ReadFailure, window
-from .preferences import Directory, board_allowed
+from .domain import ReadFailure, validate_scope, verified_rows
+from .preferences import Directory, board_allowed, scoped
 from .sources import JiraCloudSource
+
+
+class RecentItem(Fact):
+    account: str
 
 
 class RecentResult(Closed):
@@ -15,51 +18,30 @@ class RecentResult(Closed):
     start: date
     through: date
     cutoff: datetime
-    items: list[Fact]
+    people: dict[str, str]
+    items: list[RecentItem]
 
 
 class RecentSource(JiraCloudSource):
-    def parse(self, issue):
-        fields = issue["fields"]
-        user = fields["assignee"]
-        name = (
-            "未分配" if user is None else user.get("displayName") or user.get("name") or "未知用户"
-        )
-        kind = fields["issuetype"]
-        label = kind.get("name") or self.cfg.jira_kinds.get(str(kind["id"])) or "其他"
-        return self._row(issue, str(kind["id"]), "", label, name)
-
-    def read(self, key, query, now, guard):
+    def read(self, query, now, guard):
         cursor = None
         seen = set()
         rows = {}
         keys = {}
-        start, end = window(query, self.cfg)
         deadline = time.monotonic() + 35
+        parser = self.parser(query, board=True)
         for index in range(self.cfg.max_pages):
             if index:
                 guard()
                 if time.monotonic() > deadline:
                     raise ReadFailure("查询耗时过长，请稍后刷新")
-            params = self._params(
-                query, cursor if self.cfg.jira_auth_mode == "basic" else None, key
-            )
-            page = self._page(params, cursor, self.parse)
+            params = self.params(query, cursor if self.cfg.jira_auth_mode == "basic" else None)
+            page = self._page(params, cursor, parser)
+            valid = verified_rows(page, query, self.cfg, now.timestamp())
             for row in page.rows:
-                fact = row.fact
-                if (
-                    row.project != key
-                    or not re.fullmatch(key + r"-[0-9]+", fact.key)
-                    or not isinstance(row.remote_id, str)
-                    or not 0 < len(row.remote_id) <= 128
-                    or not fact.created_at.tzinfo
-                ):
-                    raise ReadFailure("项目或事项标识不一致，已隔离此项目")
-                if (
-                    not start <= fact.created_at < end
-                    or fact.created_at.timestamp() > now.timestamp()
-                ):
+                if row.remote_id not in valid:
                     continue
+                fact = RecentItem(**row.fact.model_dump(), account=row.person)
                 if (row.remote_id in rows and rows[row.remote_id] != fact) or (
                     fact.key in keys and keys[fact.key] != row.remote_id
                 ):
@@ -78,28 +60,35 @@ class RecentSource(JiraCloudSource):
 
 
 def read_recent(directory: Directory, key: str, *, now=None, transport=None):
-    cfg = directory.cfg.board_config()
-
-    def guard():
+    def current():
         data = directory.read()
-        data.project(key)
+        project = data.project(key)
         if "jira" in data.paused_connections:
             raise Problem(403, "Jira 连接已暂停")
-        if not cfg.access_key or not board_allowed(cfg, key):
+        if not directory.cfg.access_key or not board_allowed(directory.cfg, key):
             raise Problem(403, "项目未获 Jira 只读授权，请检查 SEAL_ALLOWED_JIRA_PROJECTS")
+        return scoped(directory.cfg, project)
 
-    guard()
+    cfg = current()
+
+    def guard():
+        if current().namespace != cfg.namespace:
+            raise Problem(409, "项目成员已变更，请刷新工作台")
+
     now = (now or datetime.now(cfg.tz)).astimezone(cfg.tz)
     today = now.date()
     start = today - timedelta(days=2)
-    if cfg._pilot_from and key == cfg.project:
+    if cfg._pilot_from:
         start = max(start, cfg._pilot_from)
     if start > today:
         raise Problem(403, "尚未到达项目采集起始日")
     query = Query(start=start, through=today)
+    validate_scope(query, cfg)
     try:
-        items = RecentSource(cfg, transport).read(key, query, now, guard)
+        items = RecentSource(cfg, transport).read(query, now, guard)
     except ReadFailure as exc:
         raise Problem(502, exc.reason) from None
     guard()
-    return RecentResult(project=key, start=start, through=today, cutoff=now, items=items)
+    return RecentResult(
+        project=key, start=start, through=today, cutoff=now, people=cfg.people, items=items
+    )

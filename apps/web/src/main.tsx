@@ -67,6 +67,8 @@ function App() {
   const [tab, setTab] = useState<Tab>(() => {
     const view = new URLSearchParams(location.search).get('view')
     return view === 'items' ||
+      view === 'stars' ||
+      view === 'history' ||
       view === 'evaluation' ||
       view === 'connections' ||
       view === 'flow' ||
@@ -74,7 +76,16 @@ function App() {
       ? view
       : 'home'
   })
-  const [filter, setFilter] = useState('*')
+  const [filter, setFilter] = useState(
+    () => new URLSearchParams(location.search).get('project') || '*',
+  )
+  function selectProject(key: string) {
+    setFilter(key)
+    const url = new URL(location.href)
+    if (key === '*') url.searchParams.delete('project')
+    else url.searchParams.set('project', key)
+    history.replaceState(null, '', url)
+  }
   const [collapsed, collapse] = useState(false)
   const [nav, menu] = useState(false)
   const [detail, setDetail] = useState<Item>()
@@ -87,6 +98,7 @@ function App() {
   })
   const [modal, setModal] = useState<Dialog | undefined>(() => {
     const setup = new URLSearchParams(location.search).get('setup')
+    if (tab === 'home' && setup === 'ask') return 'ask'
     if (tab === 'connections' && (setup === 'people' || setup === 'projects')) return setup
   })
   const [prompt, setPrompt] = useState('')
@@ -112,6 +124,10 @@ function App() {
   }
   const query = () => setModal('query')
   const ask = (text: string) => {
+    if (tab === 'home' && cfg?.jira_home && filter !== '*' && filter !== cfg.project) {
+      location.assign('/?project=' + encodeURIComponent(filter) + '&setup=ask')
+      return
+    }
     setPrompt(text)
     setModal('ask')
     menu(false)
@@ -123,7 +139,7 @@ function App() {
       cfg?.jira_home &&
       filter !== '*' &&
       filter !== cfg.project &&
-      ['items', 'flow', 'studio', 'evaluation'].includes(view)
+      ['items', 'flow', 'studio', 'evaluation', 'stars', 'history'].includes(view)
     ) {
       location.assign('/?project=' + encodeURIComponent(filter) + '&view=' + view)
       return
@@ -131,6 +147,9 @@ function App() {
     if (view === tab && view === 'flow' && !item) {
       menu(false)
       return
+    }
+    if (view === 'home' && cfg?.jira_home && tab !== 'home') {
+      setFilter(url.searchParams.get('project') || '*')
     }
     url.searchParams.delete('evidence')
     url.searchParams.delete('flowId')
@@ -239,7 +258,7 @@ function App() {
                   className="switch-project"
                   onClick={(e) => {
                     e.preventDefault()
-                    setFilter('*')
+                    selectProject('*')
                     projectOpen(false)
                     menu(false)
                   }}
@@ -255,7 +274,7 @@ function App() {
                     board
                       ? (e) => {
                           e.preventDefault()
-                          setFilter(key)
+                          selectProject(key)
                           projectOpen(false)
                           menu(false)
                         }
@@ -483,11 +502,6 @@ function App() {
             </button>
           </div>
         )}
-        {cfg.jira_home && cfg.source === 'fixture' && !board && tab !== 'connections' && (
-          <div className="notice" role="status">
-            当前项目的成员台账与工作流使用模拟数据。全员 Jira 实况请在工作台查看。
-          </div>
-        )}
         {board ? (
           <Suspense
             fallback={
@@ -496,7 +510,7 @@ function App() {
               </div>
             }
           >
-            <Recent cfg={cfg} filter={filter} select={setFilter} />
+            <Recent cfg={cfg} filter={filter} select={selectProject} />
           </Suspense>
         ) : tab === 'evaluation' || tab === 'connections' || tab === 'flow' || tab === 'studio' ? (
           <Suspense
@@ -662,6 +676,7 @@ function App() {
       {(modal === 'config' || modal === 'models' || modal === 'people' || modal === 'projects') && (
         <Suspense fallback={<Spin fullscreen />}>
           <Center
+            initialProject={board && filter !== '*' ? filter : cfg.project}
             cfg={cfg}
             local={() => {
               close()
@@ -736,8 +751,8 @@ function App() {
           <div className="guide">
             <h3>1　查询 Jira</h3>
             <p>
-              接入 Jira
-              后，首页默认展示所有已登记项目最近三个自然日新建的全员事项。进入「事项列表」可按台账的日期、类型和负责人另行查询。
+              接入 Jira 后，首页默认展示所有已配置项目近 3
+              天新建、由各项目已选成员负责的事项。可直接点击「处理」核验并开始跟进。进入「事项列表」可按台账的日期、类型和负责人另行查询。
               {cfg.source === 'fixture'
                 ? '当前使用按查询日生成的近 7 天示例，未连接真实 Jira。'
                 : ''}

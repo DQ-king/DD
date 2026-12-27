@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     kimi_key: SecretStr = SecretStr("")
     kimi_model: str = ""
     kimi_models: list[str] = []
+    _any_jira_type: bool = False
     _board_site: str = ""
     _dashboard_keys: list[str] | None = None
     _team: bool = False
@@ -155,8 +156,12 @@ class Settings(BaseSettings):
     def jira_home(self):
         return self.mode == "jira" or bool(self._board_site)
 
+    @property
+    def uses_fms(self):
+        return self._team or bool(self._board_site)
+
     def board_config(self):
-        # Dashboard-only access never enables workflow tools or changes the local catalog owner.
+        # Keep the existing catalog owner separate from project-specific Jira ledgers.
         if self._board_site:
             return self.model_copy(
                 update={"jira_url": self._board_site, "jira_auth_mode": "bearer"}
@@ -194,6 +199,9 @@ class Settings(BaseSettings):
         ]
         if self.mode == "jira" and self.jira_auth_mode == "bearer":
             policy.extend(["data-center", sorted(self.allowed_jira_projects)])
+        if self._board_site and self.mode == "jira":
+            # Local PAT mode has no discovered Jira account. Changing the token isolates snapshots.
+            policy.append(hashlib.sha256(self.jira_token.get_secret_value().encode()).hexdigest())
         if self._team:
             policy.append("uk-pof-team")
         return hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest()

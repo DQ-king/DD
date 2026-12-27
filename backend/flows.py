@@ -133,7 +133,9 @@ def source(s, scope, evidence):
     if not pair:
         raise Problem(404, "本项目中没有此事项证据")
     item = item_view(pair[0])
-    if item.assignee not in scope.people.values() or item.type not in scope.kinds.values():
+    if item.assignee not in scope.people.values() or (
+        not scope._any_jira_type and item.type not in scope.kinds.values()
+    ):
         raise Problem(403, "该事项已超出人员或类型范围")
     return item, pair[1].status == "SUCCEEDED"
 

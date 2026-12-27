@@ -12,7 +12,7 @@ from . import gemini
 from .contracts import Closed, Problem
 from .database import ConnectionCheck, Database, Experiment, Preferences, Run
 from .roster import CHILD_REPO, CODE_REPO, DOCS_REPO, Roster, load_roster, sample_roster
-from .settings import Settings
+from .settings import PEOPLE, Settings
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 Key = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{1,23}$")]
@@ -53,7 +53,7 @@ class Member(Closed):
 class Project(Closed):
     key: Key
     name: Name
-    members: list[Member] = Field(min_length=1, max_length=500)
+    members: list[Member] = Field(max_length=10000)
     allow_remote: bool
     bugfix_key: Key | None = None
     docs_repo: str = Field("", max_length=200)
@@ -106,6 +106,7 @@ class DirectoryView(Closed):
     allowed: dict[str, list[str]]
     remote_enabled: bool
     connected: dict[str, bool]
+    default_members: list[Member]
     jira_members: dict[str, str]
     jira_auth_mode: str
     roster: Roster | None = None
@@ -119,21 +120,34 @@ def unique(values, what):
         raise Problem(422, what + "不能重复")
 
 
+def initial_members(cfg: Settings):
+    # A complete active group is the default, never a list inferred from assigned tickets.
+    if cfg.uses_fms and cfg._roster and cfg._roster.source == "group":
+        people = cfg._roster.accounts()
+    elif cfg._board_site:
+        people = {}
+    else:
+        people = cfg.people
+    users = []
+    taken = set()
+    for account, name in people.items():
+        label = name[:60]
+        index = 1
+        while label in taken:
+            index += 1
+            label = f"{name[:28]} · {account[:22]} ({index})"
+        taken.add(label)
+        role = "其他"
+        if account == cfg.jira_account or (not cfg.jira_home and name == cfg.operator):
+            role = "协调人"
+        elif not cfg.jira_home:
+            role = "研发项目经理" if account == "shen" else "FDE"
+        users.append(Member(account=account, name=label, role=role))
+    return users
+
+
 def defaults(cfg: Settings):
-    users = [
-        Member(
-            account=k,
-            name=v,
-            role="协调人"
-            if v == cfg.operator
-            else "研发项目经理"
-            if cfg.mode == "fixture" and k == "shen"
-            else "FDE"
-            if cfg.mode == "fixture"
-            else "其他",
-        )
-        for k, v in cfg.people.items()
-    ]
+    users = initial_members(cfg)
     return Catalog(
         revision=0,
         projects=[
@@ -207,7 +221,7 @@ def connected(cfg: Settings):
 
 
 def eligible(cfg: Settings):
-    return {**(cfg._roster.accounts() if cfg._team and cfg._roster else {}), **cfg.people}
+    return {**(cfg._roster.accounts() if cfg.uses_fms and cfg._roster else {}), **cfg.jira_people}
 
 
 def board_allowed(cfg: Settings, key: str):
@@ -223,14 +237,38 @@ def board_allowed(cfg: Settings, key: str):
 
 def scoped(cfg: Settings, project: Project):
     members = {u.account: u.name for u in project.members}
-    if cfg.mode == "jira" and project.key == cfg.project:
-        if cfg._team:
-            # A saved member who no longer appears in the current roster grants no access.
-            allowed = eligible(cfg)
-            members = {k: v for k, v in members.items() if k in allowed}
-        elif not members.keys() <= cfg.people.keys():
+    if cfg.jira_home:
+        allowed = eligible(cfg)
+        if not cfg.uses_fms and project.key == cfg.project and not members.keys() <= allowed.keys():
             raise Problem(403, "只能选择服务端白名单中的 Jira 人员")
-        return cfg.model_copy(update={"jira_people": members})
+        members = {k: v for k, v in members.items() if k in allowed}
+        primary = project.key == cfg.project
+        authorized = board_allowed(cfg, project.key)
+        # Local Jira projects have their own issue types. Never apply FEL2WD metadata to them.
+        dynamic = bool(cfg._board_site) or (cfg._team and not primary)
+        scope = cfg.board_config().model_copy(
+            update={
+                "mode": "jira",
+                "project": project.key,
+                "jira_people": members if authorized else {},
+                "jira_kinds": {} if dynamic else cfg.jira_kinds,
+                "allowed_jira_projects": (
+                    cfg.allowed_jira_projects
+                    if primary and not cfg._board_site and cfg.allowed_jira_projects
+                    else [project.key]
+                )
+                if authorized
+                else [],
+            }
+        )
+        scope._any_jira_type = dynamic
+        if not primary:
+            scope._pilot_from = None
+        if not primary or cfg._board_site or project.key not in cfg.allowed_jira_projects:
+            scope.feishu_send_enabled = False
+        return scope
+    if not members:
+        raise Problem(422, "模拟项目请至少保留一名成员。")
     demo = cfg.model_copy(update={"mode": "fixture", "project": project.key})
     if project.key != cfg.project or cfg.mode != "fixture" or members != cfg.people:
         demo._fixture_people = members
@@ -309,6 +347,20 @@ class Directory:
                 )
         doc["paused_connections"] = sorted(paused)
         data = Catalog.model_validate(doc)
+        if self.cfg.jira_home:
+            # Upgrade only untouched seed records. Never overwrite a curated member list.
+            for project in data.projects:
+                accounts = {m.account: m.name for m in project.members}
+                placeholder = project.key != self.cfg.project and accounts == {
+                    "owner": self.cfg.operator
+                }
+                sample = (
+                    self.cfg._board_site and project.key == self.cfg.project and accounts == PEOPLE
+                )
+                if (placeholder or sample) and not any(
+                    m.gitlab_username or m.feishu_open_id for m in project.members
+                ):
+                    project.members = initial_members(self.cfg)
         # A saved catalog may predate setup. Replace only built-in placeholders, never custom IDs.
         builtins = {p.id: p for p in defaults(self.cfg).profiles}
         # Once the upgraded catalog is saved, a deliberate deletion stays deleted.
@@ -348,10 +400,10 @@ class Directory:
         cfg = self.cfg
         data = self.read()
         paused = "jira" in data.paused_connections
-        roster = sample_roster() if cfg.mode == "fixture" else cfg._roster
+        roster = cfg._roster if cfg.jira_home else sample_roster()
         return DirectoryView(
             catalog=data,
-            team=cfg._team,
+            team=cfg.uses_fms,
             jira_home=cfg.jira_home,
             roster=None if paused else roster,
             roster_notice="Jira 已暂停，请在连接管理中恢复。" if paused else cfg._roster_notice,
@@ -361,8 +413,9 @@ class Directory:
             allowed=providers(cfg),
             remote_enabled=cfg.model_enabled,
             connected=connected(cfg),
-            jira_members=cfg.people if cfg.mode == "jira" else {},
-            jira_auth_mode=cfg.jira_auth_mode,
+            default_members=initial_members(cfg) if cfg.jira_home and not paused else [],
+            jira_members=cfg.jira_people if cfg.jira_home else {},
+            jira_auth_mode=cfg.board_config().jira_auth_mode,
         )
 
     def refresh_roster(self, revision, transport=None):
@@ -406,17 +459,17 @@ class Directory:
             with self.db.transaction() as s:
                 self.lock(s)
                 old = self.read(s)
-                if self.cfg._team:
-                    before = old.project(self.cfg.project)
-                    after = data.project(self.cfg.project)
-                    added = {m.account for m in after.members} - {m.account for m in before.members}
-                    if not added <= eligible(self.cfg).keys():
-                        raise Problem(403, "新成员不在当前 Jira 名单，请刷新核对账号。")
-                    if (
-                        "jira" in {*old.paused_connections, *data.paused_connections}
-                        and not added <= self.cfg.people.keys()
-                    ):
-                        raise Problem(403, "Jira 已暂停，无法添加新组成员。")
+                if self.cfg.jira_home:
+                    previous = {p.key: {m.account for m in p.members} for p in old.projects}
+                    for p in data.projects:
+                        added = {m.account for m in p.members} - previous.get(p.key, set())
+                        if not added <= eligible(self.cfg).keys():
+                            raise Problem(403, "新成员不在当前 Jira 名单，请刷新核对账号。")
+                        if (
+                            "jira" in {*old.paused_connections, *data.paused_connections}
+                            and not added <= self.cfg.jira_people.keys()
+                        ):
+                            raise Problem(403, "Jira 已暂停，无法添加新组成员。")
                 if data.revision != old.revision:
                     raise conflict
                 scopes = {scoped(self.cfg, p).namespace for p in data.projects}
@@ -441,11 +494,7 @@ class Directory:
                     raise Problem(409, "仍有评测运行，请先完成或取消")
                 for project in old.projects:
                     ns = scoped(self.cfg, project).namespace
-                    stopping_jira = (
-                        self.cfg.mode == "jira"
-                        and project.key == self.cfg.project
-                        and "jira" in data.paused_connections
-                    )
+                    stopping_jira = self.cfg.jira_home and "jira" in data.paused_connections
                     if (ns not in scopes or stopping_jira) and s.scalar(
                         select(Run.id)
                         .where(Run.scope == ns, Run.status.in_(["RUNNING", "QUEUED"]))

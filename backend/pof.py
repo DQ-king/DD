@@ -233,7 +233,7 @@ def accept(cfg: PilotSettings, db, transport=None):
 
 
 def configure_team(cfg, db, *, gitlab=None, app_id=None, app_secret=None, transport=None):
-    """Explicit opt-in, same Jira owner. Never infer project membership from the group."""
+    """Explicit opt-in, same Jira owner. Preload the group without replacing any saved selection."""
     if bool(app_id) != bool(app_secret):
         raise Problem(422, "请同时设置飞书应用 ID 和密钥，或同时留空。")
     cfg._team = True

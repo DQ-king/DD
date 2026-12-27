@@ -7,7 +7,7 @@ dayjs.extend(tz)
 
 type Schema = components['schemas']
 export type RecentResult = Schema['RecentResult']
-export type Fact = Schema['Fact']
+export type Fact = Omit<Schema['RecentItem'], 'account'>
 export type LocalView = Schema['LocalView']
 export type Config = Schema['Capability']
 export type Run = Schema['RunInfo']
@@ -37,10 +37,10 @@ export type CheckResult = Schema['CheckResult']
 type Start = Schema['RunRequest']
 const base = '/api/v1'
 const project = new URLSearchParams(location.search).get('project') || 'FEL2WD'
-const pathFor = (path: string) =>
+const pathFor = (path: string, target = project) =>
   /^\/(local|connections|settings|recent)(\/|$)/.test(path)
     ? base + path
-    : base + path + (path.includes('?') ? '&' : '?') + 'project=' + encodeURIComponent(project)
+    : base + path + (path.includes('?') ? '&' : '?') + 'project=' + encodeURIComponent(target)
 export const dateOf = (time: string, zone: string, pattern = 'YYYY-MM-DD') =>
   dayjs(time).tz(zone).format(pattern)
 export const active = (r?: Run) => r?.status === 'QUEUED' || r?.status === 'RUNNING'
@@ -54,10 +54,10 @@ export const states = {
 }
 export const reason = (error: unknown) =>
   error instanceof Error ? error.message : '请求失败，请重试'
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
+async function api<T>(path: string, init?: RequestInit, target = project): Promise<T> {
   let response
   try {
-    response = await fetch(pathFor(path), { signal: AbortSignal.timeout(60000), ...init })
+    response = await fetch(pathFor(path, target), { signal: AbortSignal.timeout(60000), ...init })
   } catch {
     throw new Error('连接超时或网络中断，请重试。')
   }
@@ -67,16 +67,20 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return await response.json()
 }
-function post<T>(path: string, body?: unknown, key?: string) {
-  return api<T>(path, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Seal-Client': 'workspace',
-      ...(key ? { 'Idempotency-Key': key } : {}),
+function post<T>(path: string, body?: unknown, key?: string, target = project) {
+  return api<T>(
+    path,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Seal-Client': 'workspace',
+        ...(key ? { 'Idempotency-Key': key } : {}),
+      },
+      body: JSON.stringify(body),
     },
-    body: JSON.stringify(body),
-  })
+    target,
+  )
 }
 export const client = {
   studio: () => api<Schema['StudioHome']>('/studio'),
@@ -143,17 +147,49 @@ export const client = {
         b.key.localeCompare(a.key, 'en', { numeric: true }),
     )
   },
-  start: (input: Start['input'], key: string) =>
+  start: (input: Start['input'], key: string, target = project) =>
     post<Run>(
       '/runs',
       {
         task: 'jira.collect',
-        scope: project === 'FEL2WD' ? 'uk_pof' : project,
+        scope: target === 'FEL2WD' ? 'uk_pof' : target,
         mode: 'read_only',
         input,
       } satisfies Start,
       key,
+      target,
     ),
+  async prepareRecent(
+    result: RecentResult,
+    item: RecentResult['items'][number],
+    signal: AbortSignal,
+  ) {
+    const target = result.project
+    let run = await client.start(
+      {
+        from: result.start,
+        through: result.through,
+        issue_key: item.key,
+        assignees: [item.account],
+      },
+      crypto.randomUUID(),
+      target,
+    )
+    const path = '/runs/' + encodeURIComponent(run.run_id)
+    const deadline = Date.now() + 60000
+    while (active(run)) {
+      if (signal.aborted) throw new Error('已停止等待')
+      if (Date.now() > deadline) throw new Error('核验仍在运行，请稍后在该项目的运行记录中查看。')
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      run = await api<Run>(path, { signal }, target)
+    }
+    if (!run.complete) throw new Error(run.missing.join(' ') || '无法核实事项，请刷新。')
+    if (run.counts.distinct !== 1) throw new Error('事项可能已转派或移出当前范围，请刷新后重试。')
+    const page = await api<Schema['Items']>(path + '/items?limit=2', { signal }, target)
+    if (page.items.length !== 1 || page.items[0].key !== item.key)
+      throw new Error('事项核验不一致，请刷新工作台。')
+    return page.items[0].evidence_ref
+  },
   act: (id: string, action: 'resume' | 'cancel', key: string) =>
     post<Run>('/runs/' + id + '/' + action, undefined, key),
   ask: (id: string, q: Ask) => post<Answer>('/runs/' + id + '/ask', q),

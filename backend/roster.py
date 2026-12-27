@@ -1,4 +1,4 @@
-"""Read-only FMS directory for the FEL2WD configuration session."""
+"""Shared FMS directory. Assignment data is optional and only describes UK POF."""
 
 import re
 from datetime import UTC, datetime
@@ -143,17 +143,16 @@ def _pages(client, group):
 
 
 def load_roster(cfg, transport=None):
+    cfg = cfg.board_config()
     if (
-        cfg.mode != "jira"
-        or cfg.project != PROJECT
+        not cfg.uses_fms
         or cfg.jira_url.rstrip("/") != JIRA_SITE
         or cfg.jira_auth_mode != "bearer"
-        or PROJECT not in cfg.allowed_jira_projects
+        or cfg._dashboard_keys == []
         or not cfg.access_key
         or not cfg.jira_token
-        or not cfg._team
     ):
-        raise Problem(403, "请在英国 POF 团队配置模式下读取 FMS 名单。")
+        raise Problem(403, "请先启用 Jira 项目接入，并核对项目授权。")
     try:
         with httpx.Client(
             transport=transport,
@@ -164,20 +163,39 @@ def load_roster(cfg, transport=None):
                 "Accept": "application/json",
             },
         ) as client:
-            assigned = _pages(client, False)
+            include_assignments = cfg._team and (
+                cfg._dashboard_keys is None or PROJECT in cfg._dashboard_keys
+            )
             group = _pages(client, True)
+            assigned = None
+            if include_assignments:
+                try:
+                    assigned = _pages(client, False)
+                except (
+                    Problem,
+                    httpx.HTTPError,
+                    httpx.InvalidURL,
+                    ValueError,
+                    TypeError,
+                    KeyError,
+                    AttributeError,
+                    RecursionError,
+                ):
+                    # Assignment badges cannot invalidate a complete group directory.
+                    if group is None:
+                        raise
         if assigned is None and group is None:
             raise Problem(403, "无法读取 FMS 组或现场经办人，请检查 Jira 项目与用户组浏览权限。")
         active, issues = assigned or ({}, None)
         users = group[0] if group is not None else active
-        if not active.keys() <= users.keys() or len({key.casefold() for key in users}) != len(
-            users
-        ):
-            raise Problem(409, "两份名单存在差异，请刷新核对。未覆盖当前名单。")
+        if len({key.casefold() for key in users}) != len(users):
+            raise Problem(409, "Jira 账号存在冲突，请刷新核对。未覆盖当前名单。")
+        if not active.keys() <= users.keys():
+            assigned, active, issues = None, {}, None
         note = ""
         if group is None:
             note = "组目录不可用，只列出当前在 FEL2WD 有指派事项的 FMS 组成员，可能缺少未接单人员。"
-        elif assigned is None:
+        elif include_assignments and assigned is None:
             note = "经办人查询不可用，已列出 FMS 活跃组成员，无法判断指派情况。"
         return Roster(
             source="assignees" if group is None else "group",

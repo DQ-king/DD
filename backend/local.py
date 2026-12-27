@@ -160,7 +160,7 @@ def prepare(base: LocalSettings, transport=None):
     cfg._jira_zone = pilot._jira_zone
     cfg._team = True
     cfg.allowed_jira_projects = [PROJECT, "FMS"]
-    # Dashboard permissions are separate from workflow and historical ledger scopes.
+    # Keep the legacy catalog owner stable. Each project gets a separate read scope.
     cfg._dashboard_keys = (
         base.allowed_jira_projects if "allowed_jira_projects" in base.model_fields_set else None
     )
@@ -168,7 +168,11 @@ def prepare(base: LocalSettings, transport=None):
 
 
 def preload(cfg, db, transport=None):
-    if not cfg._team or "jira" in Directory(cfg, db).read().paused_connections:
+    if (
+        not cfg.uses_fms
+        or cfg._dashboard_keys == []
+        or "jira" in Directory(cfg, db).read().paused_connections
+    ):
         return
     try:
         cfg._roster = load_roster(cfg, transport)
@@ -290,6 +294,9 @@ class LocalConfig:
                     "feishu_send_enabled": False,
                 }
             )
+            # A failed real connection must never fall back to simulated work or sample users.
+            self.current._board_site = JIRA_SITE
+            self.current._dashboard_keys = []
         return self.current
 
     def read_file(self):
@@ -371,9 +378,9 @@ class LocalConfig:
                     }
                     # Only Jira edits or an explicit retry should depend on the corporate network.
                     reconnect = bool(jira_changed or not changes or self.current is None)
-                    if base.pof_team and not reconnect:
+                    if (base.pof_team or base.jira_board) and not reconnect:
                         cfg = self.current.model_copy(update={k: getattr(base, k) for k in changes})
-                        if not cfg._team:
+                        if base.pof_team and not cfg._team:
                             cfg.feishu_send_enabled = False
                     else:
                         cfg = prepare(base, transport)

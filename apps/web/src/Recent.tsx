@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   ChevronLeft,
@@ -29,12 +29,48 @@ export default function Recent({
   const [refresh, reload] = useState(0)
   const [category, change] = useState<Category>('all')
   const [term, search] = useState('')
+  const [owner, setOwner] = useState('')
+  const [pending, setPending] = useState('')
+  const [problem, setProblem] = useState('')
+  const current = useRef<AbortController | null>(null)
+  useEffect(() => {
+    setOwner('')
+    setProblem('')
+    setPending('')
+    return () => {
+      current.current?.abort()
+      current.current = null
+    }
+  }, [filter, refresh])
+  async function processItem(item: RecentResult['items'][number] & { project: string }) {
+    const result = results[item.project]
+    if (!result || !('items' in result) || current.current) return
+    const operation = new AbortController()
+    current.current = operation
+    setPending(item.key)
+    setProblem('')
+    try {
+      const evidence = await client.prepareRecent(result, item, operation.signal)
+      if (operation.signal.aborted) return
+      const params = new URLSearchParams({ project: item.project, view: 'flow', evidence })
+      location.assign('/?' + params)
+    } catch (e) {
+      if (operation.signal.aborted) return
+      setProblem(item.key + ' · ' + reason(e))
+      current.current = null
+      setPending('')
+    }
+  }
   const [page, jump] = useState(0)
   const keys = useMemo(() => Object.keys(cfg.projects), [cfg.projects])
+  const cache = useRef<Record<string, Result>>({})
+  useEffect(() => {
+    cache.current = {}
+    setResults({})
+  }, [keys, refresh])
   useEffect(() => {
     const controller = new AbortController()
-    const queue = [...keys]
-    setResults({})
+    const queue = (filter === '*' ? keys : [filter]).filter((key) => !cache.current[key])
     async function worker() {
       while (!controller.signal.aborted) {
         const key = queue.shift()
@@ -42,7 +78,10 @@ export default function Recent({
         const result = await client
           .recent(key, controller.signal)
           .catch((e) => ({ error: reason(e) }))
-        if (!controller.signal.aborted) setResults((old) => ({ ...old, [key]: result }))
+        if (!controller.signal.aborted) {
+          cache.current[key] = result
+          setResults({ ...cache.current })
+        }
       }
     }
     const start = window.setTimeout(() => {
@@ -52,21 +91,25 @@ export default function Recent({
       window.clearTimeout(start)
       controller.abort()
     }
-  }, [keys, refresh])
+  }, [keys, refresh, filter])
   useEffect(() => {
     jump(0)
-  }, [filter, category, term, refresh])
+  }, [filter, category, term, refresh, owner])
   const visible = filter === '*' ? keys : [filter]
   const success = visible.flatMap((k) => {
     const r = results[k]
     return r && 'items' in r ? [r] : []
   })
+  const people = new Map<string, string>()
+  for (const result of success) {
+    for (const [account, name] of Object.entries(result.people)) people.set(account, name)
+  }
   const errors = visible.flatMap((k) => {
     const r = results[k]
     return r && 'error' in r ? [cfg.projects[k] + ' · ' + k + '　' + r.error] : []
   })
   const loading = visible.length - success.length - errors.length
-  const busy = Object.keys(results).length < keys.length
+  const busy = loading > 0
   const all = useMemo(
     () =>
       Object.values(results)
@@ -79,8 +122,11 @@ export default function Recent({
     [results],
   )
   const items = useMemo(
-    () => all.filter((f) => filter === '*' || filter === f.project),
-    [all, filter],
+    () =>
+      all.filter(
+        (f) => (filter === '*' || filter === f.project) && (!owner || f.account === owner),
+      ),
+    [all, filter, owner],
   )
   const q = term.trim().toLowerCase()
   const rows = items.filter(
@@ -112,7 +158,7 @@ export default function Recent({
         board={{
           summary: (
             <p>
-              近 3 天新建 · 全部负责人及未分配
+              近 3 天新建 · {owner ? people.get(owner) : '已配置的项目成员'}
               <br />
               <span role="status">
                 {loading
@@ -154,15 +200,40 @@ export default function Recent({
             <h2>近期 Jira {success.length > 0 && <span>{rows.length}</span>}</h2>
             <small>
               {range && range.input.from.slice(5) + ' 至 ' + range.input.through.slice(5) + ' · '}
-              {cfg.timezone} · 只读
+              {cfg.timezone} · Jira 只读
               {latest && ' · ' + dateOf(latest, cfg.timezone, 'HH:mm') + ' 更新'}
             </small>
           </div>
-          <button className="btn" disabled={busy} onClick={() => reload((n) => n + 1)}>
-            <RefreshCw size={15} />
-            {busy ? '查询中…' : '刷新'}
-          </button>
+          <div className="recent-controls">
+            <select
+              aria-label="筛选负责人"
+              value={owner}
+              onChange={(e) => setOwner(e.target.value)}
+            >
+              <option value="">全部项目成员</option>
+              {Array.from(people)
+                .sort((a, b) => a[1].localeCompare(b[1], 'zh'))
+                .map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name} · {id}
+                  </option>
+                ))}
+            </select>
+            <button
+              className="btn"
+              disabled={busy || !!pending}
+              onClick={() => reload((n) => n + 1)}
+            >
+              <RefreshCw size={15} />
+              {busy ? '查询中…' : '刷新'}
+            </button>
+          </div>
         </div>
+        {problem && (
+          <div className="recent-error" role="alert">
+            {problem}
+          </div>
+        )}
         {errors.length > 0 && (
           <div className="recent-error" role="alert">
             <b>
@@ -183,33 +254,44 @@ export default function Recent({
               <span>优先级</span>
               <span>负责人</span>
               <span>创建时间</span>
+              <span>操作</span>
             </div>
             {rows.slice(page * pageSize, (page + 1) * pageSize).map((f) => (
-              <a
-                className="recent-row"
-                key={f.key}
-                href={f.url ?? undefined}
-                rel="noopener noreferrer"
-                target="_blank"
-                title={f.title + ' · 在 Jira 中打开'}
-              >
-                <span>
-                  {f.key}
-                  <small>{cfg.projects[f.project]}</small>
-                </span>
-                <span>
-                  {f.title} <ArrowUpRight size={13} />
-                  <small>{f.type}</small>
-                </span>
-                <span>
-                  <Status item={f} />
-                </span>
-                <span>
-                  <Priority item={f} />
-                </span>
-                <span>{f.assignee}</span>
-                <time>{dateOf(f.created_at, cfg.timezone, 'MM-DD HH:mm')}</time>
-              </a>
+              <div className="recent-entry" key={f.key}>
+                <a
+                  className="recent-row"
+                  href={f.url ?? undefined}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                  title={f.title + ' · 在 Jira 中打开'}
+                >
+                  <span>
+                    {f.key}
+                    <small>{cfg.projects[f.project]}</small>
+                  </span>
+                  <span>
+                    {f.title} <ArrowUpRight size={13} />
+                    <small>{f.type}</small>
+                  </span>
+                  <span>
+                    <Status item={f} />
+                  </span>
+                  <span>
+                    <Priority item={f} />
+                  </span>
+                  <span>{f.assignee}</span>
+                  <time>{dateOf(f.created_at, cfg.timezone, 'MM-DD HH:mm')}</time>
+                </a>
+                <button
+                  className="recent-process"
+                  disabled={!!pending}
+                  onClick={() => processItem(f)}
+                  aria-label={'处理 ' + f.key}
+                  title="核验最新 Jira 并进入事项处理"
+                >
+                  {pending === f.key ? '核验中…' : '处理'}
+                </button>
+              </div>
             ))}
             {pages > 1 && (
               <div className="recent-pages">
@@ -239,7 +321,7 @@ export default function Recent({
               <Spin />
             ) : !success.length ? (
               '暂无可核实的数据'
-            ) : items.length ? (
+            ) : items.length || owner ? (
               '没有匹配的事项'
             ) : (
               '已读取的项目近 3 天没有新建事项'
@@ -248,8 +330,8 @@ export default function Recent({
         )}
       </section>
       <small>
-        点击事项可打开 Jira
-        原文。全员查询不会进入成员台账。要处理事项，请在「事项列表」选择项目并查询。
+        点击标题查看 Jira 原文。点击「处理」将重新核验该事项并保存本地快照，可选择手动处理或 Seal
+        辅助。
       </small>
     </div>
   )

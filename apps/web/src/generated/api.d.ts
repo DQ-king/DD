@@ -846,6 +846,8 @@ export interface components {
             connected: {
                 [key: string]: boolean;
             };
+            /** Default Members */
+            default_members: components["schemas"]["Member"][];
             /** Jira Members */
             jira_members: {
                 [key: string]: string;
@@ -882,38 +884,6 @@ export interface components {
              * Format: date-time
              */
             at: string;
-        };
-        /** Fact */
-        Fact: {
-            /** Key */
-            key: string;
-            /** Title */
-            title: string;
-            /** Type */
-            type: string;
-            /** Status */
-            status: string;
-            /**
-             * Category
-             * @enum {string}
-             */
-            category: "todo" | "doing" | "done";
-            /** Priority */
-            priority: string;
-            /**
-             * Rank
-             * @enum {string}
-             */
-            rank: "high" | "medium" | "low" | "other";
-            /** Assignee */
-            assignee: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Url */
-            url: string | null;
         };
         /** Flow */
         Flow: {
@@ -1385,6 +1355,8 @@ export interface components {
              * Format: date
              */
             from: string;
+            /** Issue Key */
+            issue_key?: string | null;
             /**
              * Through
              * Format: date
@@ -1407,6 +1379,40 @@ export interface components {
             /** Confirmed Revision */
             confirmed_revision?: number | null;
         };
+        /** RecentItem */
+        RecentItem: {
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /** Type */
+            type: string;
+            /** Status */
+            status: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "todo" | "doing" | "done";
+            /** Priority */
+            priority: string;
+            /**
+             * Rank
+             * @enum {string}
+             */
+            rank: "high" | "medium" | "low" | "other";
+            /** Assignee */
+            assignee: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Url */
+            url: string | null;
+            /** Account */
+            account: string;
+        };
         /** RecentResult */
         RecentResult: {
             /** Project */
@@ -1426,8 +1432,12 @@ export interface components {
              * Format: date-time
              */
             cutoff: string;
+            /** People */
+            people: {
+                [key: string]: string;
+            };
             /** Items */
-            items: components["schemas"]["Fact"][];
+            items: components["schemas"]["RecentItem"][];
         };
         /** Reference */
         Reference: {

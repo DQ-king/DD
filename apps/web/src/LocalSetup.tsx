@@ -347,15 +347,15 @@ export default function LocalSetup({
                     toggle(
                       'pof_team',
                       '英国 POF 团队接入',
-                      '包含全员工作台，额外核验 FEL2WD 权限并预加载 FMS 成员。',
+                      '启用项目工作台，额外核验 FEL2WD 权限和试点事项类型。',
                     )
                   )}
                   {!info.managed_jira &&
                     !value('pof_team') &&
                     toggle(
                       'jira_board',
-                      '启用 Jira 全员工作台',
-                      '仅按已登记项目键查询。无需接入英国 POF 或 FMS 成员台账。',
+                      '启用 Jira 项目工作台',
+                      '读取 FMS 组成员，按项目建立真实 Jira 台账，无需开通英国 POF 试点。',
                     )}
                   {field(
                     'jira_token',
@@ -373,7 +373,7 @@ export default function LocalSetup({
                       <p>工作台只查询已保存且获授权的项目。显式空白名单会限制访问。</p>
                     </>
                   ) : (
-                    <p>全员工作台使用「项目管理」里保存的 Jira 项目键，仍受 Jira 账号权限限制。</p>
+                    <p>工作台和工作流使用已登记的项目键，仍受 Jira 账号权限限制。</p>
                   )}
                   {!info.managed_jira && !!value('pof_team') && (
                     <>
@@ -388,9 +388,7 @@ export default function LocalSetup({
                           '启动时核验事项采集',
                           '启动或修改 Jira 配置后按已选成员查询两轮、核对去重，并为一条未完成事项起草本地跟进记录。',
                         )}
-                      <p>
-                        工作台自动读取已登记项目近 3 天的全员事项。FMS 人员只限制英国 POF 成员台账。
-                      </p>
+                      <p>工作台默认显示全部项目近 3 天的事项，只统计各项目已选成员负责的事项。</p>
                     </>
                   )}
                 </>

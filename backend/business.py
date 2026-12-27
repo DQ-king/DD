@@ -25,6 +25,8 @@ def repositories(scope, project):
 def destination(scope, catalog):
     if scope.mode == "fixture":
         return "示例项目群（仅模拟）", ""
+    if scope.project != "FEL2WD" or scope._board_site:
+        return "", "当前项目仅允许只读核验与本地处理，未开通真实通知"
     if not scope.feishu_send_enabled:
         return "", "真实飞书通知已关闭，请启用发送开关或移除通知节点"
     chat = scope.feishu_chat_id
@@ -43,13 +45,15 @@ def destination(scope, catalog):
 
 def check_scope(scope, catalog, kind, step):
     project = catalog.project(scope.project)
-    if scope.mode != "jira" or scope.project != "FEL2WD" or not scope.access_key:
+    if (
+        scope.mode != "jira"
+        or scope.project not in scope.allowed_jira_projects
+        or not scope.access_key
+    ):
         raise Problem(403, "此项目没有外部工具权限")
     if kind in catalog.paused_connections:
         raise Problem(403, "此连接已暂停")
-    if kind in ("jira", "feishu") and (
-        "jira" in catalog.paused_connections or scope.project not in scope.allowed_jira_projects
-    ):
+    if kind in ("jira", "feishu") and "jira" in catalog.paused_connections:
         raise Problem(403, "请恢复 Jira 连接并显式授权现场项目")
     if kind == "jira" and step.recipient != host(scope.jira_url):
         raise Problem(403, "Jira 实例已更改")

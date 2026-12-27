@@ -239,7 +239,14 @@ export function Issues({
         />
       </label>
       {drop('负责人', Object.values(cfg.people), owner, setOwner)}
-      {drop('类型', Object.values(cfg.kinds), kind, setKind)}
+      {drop(
+        '类型',
+        Object.keys(cfg.kinds).length
+          ? Object.values(cfg.kinds)
+          : [...new Set(items.map((i) => i.type))],
+        kind,
+        setKind,
+      )}
       {drop(
         '优先级',
         items.map((x) => x.priority),

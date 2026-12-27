@@ -3,11 +3,13 @@ import { Search, RefreshCw } from 'lucide-react'
 import { client, reason, type Directory, type Member } from './client'
 
 export default function FmsPicker({
+  project,
   info,
   members,
   update,
   load,
 }: {
+  project: string
   info: Directory
   members: Member[]
   update: (members: Member[]) => void
@@ -17,8 +19,9 @@ export default function FmsPicker({
   const [text, search] = useState('')
   const [mode, filter] = useState('all')
   const [pending, busy] = useState(false)
+  const [limit, showMore] = useState(100)
   const [error, warn] = useState('')
-  const original = info.catalog.projects.find((p) => p.key === 'FEL2WD')?.members || []
+  const original = info.catalog.projects.find((p) => p.key === project)?.members || []
   const previous = useRef(new Map(original.map((m) => [m.account, m])))
   const baseline = new Set(original.map((m) => m.account))
   const selected = new Set(members.map((m) => m.account))
@@ -34,14 +37,17 @@ export default function FmsPicker({
       (mode === 'all' || (mode === 'selected' ? selected.has(p.account) : p.assigned)) &&
       (p.name + ' ' + p.account).toLowerCase().includes(query),
   )
-  const assigned = roster?.source === 'demo' || roster?.issues != null
+  const assigned = project === 'FEL2WD' && (roster?.source === 'demo' || roster?.issues != null)
 
   async function refresh() {
     busy(true)
     warn('')
     try {
       const fresh = await client.fms(info.catalog.revision)
-      load({ ...info, roster: fresh, roster_notice: '' })
+      const updated = await client.settings()
+      load({ ...info, default_members: updated.default_members, roster: fresh, roster_notice: '' })
+      if (!members.length && fresh.source === 'group' && !original.length)
+        update(updated.default_members)
       if (fresh.issues == null) filter('all')
     } catch (e) {
       warn(reason(e))
@@ -61,7 +67,12 @@ export default function FmsPicker({
     const taken = new Set(next.map((m) => m.name))
     for (const { account, name } of group) {
       if (selected.has(account)) continue
-      const display = taken.has(name) ? name.slice(0, 32) + ' · ' + account.slice(0, 24) : name
+      let display = name
+      let index = 1
+      while (taken.has(display)) {
+        index += 1
+        display = name.slice(0, 28) + ' · ' + account.slice(0, 22) + ' (' + index + ')'
+      }
       const member = previous.current.get(account) || {
         account,
         name: display,
@@ -143,7 +154,7 @@ export default function FmsPicker({
             </button>
           </div>
           <div className="fms-grid">
-            {visible.map((p) => (
+            {visible.slice(0, limit).map((p) => (
               <label key={p.account}>
                 <input
                   type="checkbox"
@@ -154,11 +165,16 @@ export default function FmsPicker({
                   <b>{p.name}</b>
                   <small>{p.account}</small>
                 </span>
-                {p.assigned && <em>有指派</em>}
+                {assigned && p.assigned && <em>有指派</em>}
               </label>
             ))}
             {!visible.length && <p>没有匹配的候选人</p>}
           </div>
+          {visible.length > limit && (
+            <button className="btn" onClick={() => showMore(limit + 100)}>
+              显示更多候选人 · 还剩 {visible.length - limit} 人
+            </button>
+          )}
           <div className="fms-stats" aria-live="polite">
             <span>匹配 {visible.length} 人</span>
             <span>
@@ -173,8 +189,8 @@ export default function FmsPicker({
           {missing.map((m) => m.account).join('、')}
         </p>
       )}
-      {(!members.length || members.length > 500) && (
-        <p className="error">请保留 1 至 500 名项目成员。</p>
+      {((!info.jira_home && !members.length) || members.length > 10000) && (
+        <p className="error">请核对项目成员数量，最多可选 10000 人。</p>
       )}
     </section>
   )

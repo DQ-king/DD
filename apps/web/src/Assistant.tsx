@@ -96,6 +96,12 @@ export function Assistant({
       <div className="messages">
         <img src="/seal.svg" alt="" width={44} />
         <h2>今天想了解什么？</h2>
+        {cfg.jira_home && (
+          <p className="muted">
+            当前台账 · {cfg.project_name} · {cfg.project}
+            {run?.input.issue_key && ' · ' + run.input.issue_key}
+          </p>
+        )}
         {!run ? (
           <button className="link" onClick={query}>
             先查询 Jira，开始分析

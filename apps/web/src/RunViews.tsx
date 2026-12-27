@@ -102,7 +102,8 @@ export function QueryModal({
           <Select
             mode="multiple"
             options={options(cfg.kinds)}
-            placeholder="所有已授权类型"
+            disabled={!Object.keys(cfg.kinds).length}
+            placeholder={Object.keys(cfg.kinds).length ? '所有已授权类型' : '全部 Jira 类型'}
             value={kinds}
             onChange={setKinds}
             allowClear
@@ -121,6 +122,9 @@ export function QueryModal({
             optionFilterProp="label"
           />
         </label>
+        {!Object.keys(cfg.people).length && (
+          <p className="error">请先检查项目的 Jira 授权并选择项目成员。</p>
+        )}
         {error && (
           <p role="alert" className="error">
             {error}
@@ -130,7 +134,11 @@ export function QueryModal({
           <button className="btn" onClick={close}>
             取消
           </button>
-          <button className="btn primary" disabled={store.busy} onClick={send}>
+          <button
+            className="btn primary"
+            disabled={store.busy || !Object.keys(cfg.people).length}
+            onClick={send}
+          >
             {store.busy ? '正在提交' : '开始查询'}
           </button>
         </div>
@@ -214,6 +222,12 @@ export function HistoryView({ store, cfg, show }: { store: Store; cfg: Config; s
           <dd>
             {run.input.from} 至 {run.input.through}
           </dd>
+          {run.input.issue_key && (
+            <>
+              <dt>指定事项</dt>
+              <dd>{run.input.issue_key}</dd>
+            </>
+          )}
           <dt>查询截止</dt>
           <dd>
             {stamp(run.cutoff, 'YYYY-MM-DD HH:mm:ss')} · {cfg.timezone}

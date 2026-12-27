@@ -10,9 +10,10 @@ class Closed(BaseModel):
 
 class Query(Closed):
     start: date = Field(alias="from")
+    issue_key: str | None = Field(None, pattern=r"^[A-Z][A-Z0-9_]{1,23}-[0-9]{1,24}$")
     through: date
     kinds: list[str] | None = Field(None, min_length=1, max_length=100)
-    assignees: list[str] | None = Field(None, min_length=1, max_length=500)
+    assignees: list[str] | None = Field(None, min_length=1, max_length=10000)
 
     @model_validator(mode="after")
     def check_window(self):

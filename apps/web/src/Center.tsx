@@ -556,7 +556,7 @@ function Projects({
 }) {
   const [key, code] = useState('')
   const [name, rename] = useState('')
-  const jira = project.key === 'FEL2WD' && Object.keys(info.jira_members).length > 0
+  const jira = !!info.jira_home
   function change(p: Partial<Project>) {
     set({
       ...data,
@@ -576,9 +576,7 @@ function Projects({
             ? info.jira_auth_mode === 'bearer'
               ? 'Jira Data Center · 只读'
               : 'Jira Cloud · 只读'
-            : info.jira_home
-              ? 'Jira 工作台 · 成员台账为模拟'
-              : '模拟数据 · 只读'}
+            : '模拟数据 · 只读'}
         </span>
       </div>
       <div className="route-pair">
@@ -677,8 +675,13 @@ function Projects({
         <h3>添加项目</h3>
       </div>
       <p>
-        连接 Jira 后，工作台按已保存的项目键读取全员近 3 天的事项。请填写真实 Jira 项目键。仅英国
-        POF 开放真实成员台账和业务流程。
+        工作台、事项列表和工作流共用项目的 Jira 数据。请填写真实项目键。
+        {info.team &&
+          (info.roster?.source === 'group' && info.default_members.length
+            ? '新项目默认选中 FMS 组的 ' +
+              info.default_members.length +
+              ' 位活跃成员，可在人员管理中调整。'
+            : '请到人员管理刷新 FMS 名单，确认项目成员后再查询。')}
       </p>
       <div className="route-pair">
         <label>
@@ -714,15 +717,17 @@ function Projects({
                   allow_remote: false,
                   code_repos: [],
                   docs_repo: '',
-                  members: [
-                    {
-                      account: 'owner',
-                      name: operator,
-                      role: '协调人',
-                      gitlab_username: '',
-                      feishu_open_id: '',
-                    },
-                  ],
+                  members: jira
+                    ? info.default_members
+                    : [
+                        {
+                          account: 'owner',
+                          name: operator,
+                          role: '协调人',
+                          gitlab_username: '',
+                          feishu_open_id: '',
+                        },
+                      ],
                 },
               ],
             })
@@ -754,20 +759,27 @@ function People({
   project: Project
   set: (c: Catalog) => void
 }) {
-  const jira = project.key === 'FEL2WD' && Object.keys(info.jira_members).length > 0
+  const jira = !!info.jira_home
   function update(members: Member[]) {
     set({
       ...data,
       projects: data.projects.map((p) => (p.key === project.key ? { ...p, members } : p)),
     })
   }
+  const [limit, showMore] = useState(100)
   const free = Object.keys(info.jira_members).find(
     (id) => !project.members.some((m) => m.account === id),
   )
   return (
     <>
-      {project.key === 'FEL2WD' && (
-        <FmsPicker info={info} members={project.members} update={update} load={load} />
+      {(info.team || !jira) && (
+        <FmsPicker
+          project={project.key}
+          info={info}
+          members={project.members}
+          update={update}
+          load={load}
+        />
       )}
       <div className="config-heading">
         <h2>项目成员 · {project.members.length}</h2>
@@ -792,11 +804,12 @@ function People({
         </button>
       </div>
       <p>
+        {jira && !project.members.length && '尚未选择人员，工作台和事项列表将不查询此项目。'}
         角色用于记录分工。
         {jira ? 'Jira 账号只能从服务端白名单选择。' : '使用唯一标识，例如 lin 或 fde_01。'}{' '}
         变更成员、标识或姓名后将切换至独立台账，需重新查询。原快照保留。
       </p>
-      {project.members.map((m, i) => {
+      {project.members.slice(0, limit).map((m, i) => {
         const change = (v: Partial<Member>) => update(replaceAt(project.members, i, { ...m, ...v }))
         return (
           <div className="member-line" key={i}>
@@ -845,7 +858,7 @@ function People({
             <button
               className="icon"
               aria-label={'移除成员 ' + m.name}
-              disabled={project.members.length === 1}
+              disabled={!jira && project.members.length === 1}
               onClick={() => update(project.members.filter((_, n) => n !== i))}
             >
               <X size={16} />
@@ -877,12 +890,18 @@ function People({
           </div>
         )
       })}
+      {project.members.length > limit && (
+        <button className="btn" onClick={() => showMore(limit + 100)}>
+          显示更多成员 · 还剩 {project.members.length - limit} 人
+        </button>
+      )}
     </>
   )
 }
 
 export default function Center({
   local,
+  initialProject,
   initialTask = 'jira.ask',
   cfg,
   close,
@@ -890,6 +909,7 @@ export default function Center({
 }: {
   cfg: Config
   close: () => void
+  initialProject: string
   local: () => void
   initialTab: Tab
   initialTask?: string
@@ -897,7 +917,7 @@ export default function Center({
   const [tab, edit] = useState<Tab>(initialTab)
   const [info, load] = useState<Directory>()
   const [data, set] = useState<Catalog>()
-  const [key, pick] = useState(cfg.project)
+  const [key, pick] = useState(initialProject)
   const [error, warn] = useState('')
   const [saving, busy] = useState(false)
   const project = data?.projects.find((p) => p.key === key)
@@ -1049,7 +1069,9 @@ export default function Center({
           disabled={
             !dirty ||
             saving ||
-            data?.projects.some((p) => !p.members.length || p.members.length > 500)
+            data?.projects.some(
+              (p) => (!info?.jira_home && !p.members.length) || p.members.length > 10000,
+            )
           }
           onClick={save}
         >

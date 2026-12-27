@@ -128,7 +128,8 @@ def test_member_change_and_live_roles(ledger, directory):
         allow_remote=False,
         members=[Member(account="x", name="甲", role="测试")],
     )
-    assert scoped(cfg, draft).mode == "fixture"
+    assert scoped(cfg, draft).mode == "jira"
+    assert not scoped(cfg, draft).people
 
 
 def test_project_scope_and_worker(ledger, directory):
