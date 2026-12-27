@@ -1,31 +1,35 @@
-# Seal 0.9 · Mac 安装与日常更新
+# Seal · Mac 旧版迁移与日常更新
 
-## 第一次使用 Git 版
+## 第一次迁移
 
-1. 在旧版 Seal 的终端按 Ctrl+C 停止服务。若有本机数据，请保留原来的安装目录。
-2. 将 [Seal.command](../scripts/Seal.command) 保存到「下载」。在旧版含有 `start.py` 和 `backend/local.py` 的目录运行下面的命令。首次安装没有旧版时，直接在个人主目录运行也可以。
+1. 在旧部署的终端按 Ctrl+C，让 Seal 0.8.0 完全停止。保留 `~/Project/FDE/DD/Seal0.8.0`。
+2. 下载 [Seal.command](../scripts/Seal.command)，将文件保存为 `~/Downloads/SealCode.command`。在任意目录运行以下命令。
 
 ```bash
-bash "$HOME/Downloads/Seal.command"
+bash "$HOME/Downloads/SealCode.command"
 ```
 
-脚本将 GitHub 的 [DQ-king/DD](https://github.com/DQ-king/DD) 主分支下载到 `~/Project/FDE/DD`。如仓库需要登录，请使用有读取权限的 GitHub 账号完成 Git 认证。若本机尚未安装 Git，可以先运行 `xcode-select --install`。
+脚本从 [DQ-king/DD](https://github.com/DQ-king/DD) 下载 main 分支到 `~/Project/FDE/DD/SealCode`。新目录应为空，允许保留 Finder 的 `.DS_Store` 和启动脚本。若仓库需要登录，使用有读取权限的 GitHub 账号完成 Git 认证。若本机尚未安装 Git，可先执行 `xcode-select --install`。
 
-初次导入仅在目标目录尚无 `.env` 和 `.data` 时执行。脚本从执行命令的旧版目录复制这两项，保留原文件。自定义的外部数据库和其他目录不在迁移范围内。目标目录若已有非 Git 版的旧项目，请先给旧目录改名，再从旧目录运行脚本。
+脚本优先使用已有 uv。若缺失，会借助 Python 3 在新项目的 `.uv-bootstrap` 中单独安装 uv。前端已经构建好，无需安装 Node.js。
 
-启动时优先使用已有的 uv。没有 uv 时，脚本通过 Python 3 在项目的 `.uv-bootstrap` 中单独安装 uv，随后使用锁定依赖运行服务。首次需要访问 GitHub 和 Python 包源。前端已经随代码提供，无需安装 Node.js。
+## 数据范围
+
+首次启动先在本机暂存并校验旧目录的 `.env` 和整个 `.data`，包括默认的 `seal.db`、`uk-pof.db` 及其日志文件。旧版多套了一层 `Seal/` 目录时也可识别。SQLite 副本通过完整性检查后才会启用。若配置含有指向旧版 `.data` 内的绝对数据库路径，脚本会在新配置中改成相对路径。自定义的外部数据库、环境变量、浏览器收藏和虚拟环境不在复制范围内。
+
+旧目录保持原样。若目标已有配置、源文件变化、默认端口被占用或数据库校验失败，脚本会停止并提示。完成后以仓库本机的 `.git/seal-import-080` 标记成功，后续启动不会再次导入旧数据。登录后核对项目、人员、模型和历史记录。需要切回时先停止新版，再从原目录启动旧服务。新版新增的数据不会反向同步。
 
 ## 日常启动
 
-以后双击 `~/Project/FDE/DD/scripts/Seal.command`。也可以在终端运行下面的命令。
+直接双击 `~/Project/FDE/DD/SealCode/scripts/Seal.command` 或从终端运行以下命令。
 
 ```bash
-bash "$HOME/Project/FDE/DD/scripts/Seal.command"
+bash "$HOME/Project/FDE/DD/SealCode/scripts/Seal.command"
 ```
 
-脚本只在匹配仓库的 main 分支且工作区干净时尝试快进更新。GitHub 暂时无法访问时会提示并使用现有版本。本地修改、分支不匹配或历史分叉会中止更新。服务启动后打开[工作台](http://127.0.0.1:3000/)。如果自定义了端口，请使用终端打印的地址。
+脚本只在匹配仓库的 main 分支检查更新。跟踪文件有本机修改、分支分叉或出现文件冲突时停止。GitHub 暂时无法访问时会提示并使用本机已有版本。服务启动后访问[工作台](http://127.0.0.1:3000/)。自定义端口以终端输出为准。
 
-**仅启动本机版本**时，在 DD 目录运行 `uv run start.py`。若使用脚本安装的私有 uv，运行 `.uv-bootstrap/bin/uv run --frozen --no-dev start.py`。切换版本前请先关闭旧进程。
+若要全新部署且没有旧版数据，进入已克隆的源码目录，执行 `uv run start.py`。已安装脚本私有 uv 的用户也可专门用 `.uv-bootstrap/bin/uv run --frozen --no-dev start.py` 启动当前代码。
 
 ## 连接与模型排查
 

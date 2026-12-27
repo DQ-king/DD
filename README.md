@@ -2,7 +2,7 @@
 
 **v0.9 · Git 更新与全员工作台**　[Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
 
-在 Mac 上运行 [Seal.command](scripts/Seal.command) 可将 main 分支下载到 `~/Project/FDE/DD`，并在以后的启动中检查更新。前端已经构建好。首次运行请从已停止的旧版 Seal 目录执行，以复制原有 `.env` 和 `.data`。
+在 Mac 上运行 [Seal.command](scripts/Seal.command) 可将 main 分支下载到 `~/Project/FDE/DD/SealCode`，并在以后的启动中检查更新。前端已经构建好。首次运行前请停止旧版服务。脚本会从同级的 `Seal0.8.0` 目录导入 `.env` 和 `.data`。后续运行只更新代码和依赖。
 
 接通 Jira 后，首页按项目汇总最近三个自然日新建的全员事项，支持切换项目、按状态筛选、搜索和打开 Jira 原文。真实成员台账和工作流仍按项目授权。未接入时保留 7 天模拟数据。
 
