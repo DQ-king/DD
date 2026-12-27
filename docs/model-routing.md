@@ -23,7 +23,7 @@ v0.5 增加独立任务 [事项处理建议](issue-processing.md)。下文关于
 |---|---|---|
 | 项目管理 | 添加项目、修改显示名、控制问题能否外发、切换不同台账 | 项目键创建后固定。新增项目使用各自的模拟数据，复用演示题材。仅 FEL2WD 可配置真实 Jira |
 | 人员管理 | 为每个项目维护姓名、稳定账号、分工角色，成员进入该项目的查询选择器 | 角色记录业务分工，不授予登录、审批或写入权限。真实 Jira 只能选服务端白名单中的账号 |
-| 模型管理 | 为 OpenAI 或兼容 Chat Completions 的 DSH 定义多个不同模型，设置名称、模型 ID、启用状态和适用场景 | 能力说明是人工备注。模型可用性根据后台配置判定，尚未做真实可达性探测 |
+| 模型管理 | 为 OpenAI、Gemini、DSH 或 Kimi 定义多个不同模型，设置名称、模型 ID、启用状态和适用场景 | 能力说明是人工备注。模型可用性根据后台配置判定，可以到连接管理中心手动检测 |
 | 模型路由 | 全局规则、项目覆盖、一个首选和最多三个备用、顺序调整、草稿预演 | 自动路由实际用于事项问答、高优事项、缺陷及进度查询。其他业务场景可先预设，未接入的任务不会执行 |
 
 **项目边界**　修改项目成员账号、名单或显示名将切换到新的权限范围。之前的历史保留在旧范围，需重新查询。仅更改角色、项目名称或模型顺序不影响现有台账。任务排队或运行期间禁止切换该任务的人员范围。保存后回到当前选中项目。项目选择器可切回英国 POF。
@@ -47,6 +47,7 @@ v0.5 增加独立任务 [事项处理建议](issue-processing.md)。下文关于
 |---|---|
 | 模型出口总开关 | `SEAL_MODEL_ENABLED=true`，默认关闭 |
 | OpenAI | `SEAL_OPENAI_KEY`、`SEAL_OPENAI_MODEL`，可选额外 ID 列表 `SEAL_OPENAI_MODELS` |
+| [Google Gemini](connections.md#gemini) | `SEAL_GEMINI_KEY`、`SEAL_GEMINI_MODEL`，可选额外 ID 列表 `SEAL_GEMINI_MODELS` |
 | DSH | `SEAL_DSH_URL` 完整 HTTPS Chat Completions 地址、`SEAL_DSH_KEY`、`SEAL_DSH_MODEL`，可选 `SEAL_DSH_MODELS` |
 
 额外 ID 列表使用 JSON 数组，如 `'["model-a","model-b"]'`。示例 ID 仅演示结构。每个供应商的默认 ID 与额外列表合并为准入范围。配置中心填写实际允许的 ID，核对项目允许外发，再预演实际配置。已有保存记录时需检查旧模型档案里的 ID 是否与新配置一致。OpenAI 通过 Responses API 调用，ChatGPT 网页订阅与 API 访问分别管理。

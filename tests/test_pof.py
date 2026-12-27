@@ -24,6 +24,7 @@ def test_team_model_opt_in_loads_only_gateway_fields(ledger, tmp_path, monkeypat
     models_file.write_text(
         "SEAL_MODEL_ENABLED=true\nSEAL_DSH_URL=http://127.0.0.1:8822/v1\n"
         "SEAL_DSH_ALLOW_LOOPBACK=true\nSEAL_DSH_MODEL=mock-flash\nSEAL_DSH_KEY=fake-dsh\n"
+        "SEAL_GEMINI_KEY=fake-gemini\nSEAL_GEMINI_MODEL=gemini-demo\n"
         "SEAL_KIMI_KEY=fake-kimi\nSEAL_KIMI_MODEL=mock-plan\n"
         'SEAL_OPENAI_MODELS=["mock-responses"]\nSEAL_OPENAI_KEY=file-key\n'
         "SEAL_FEISHU_SEND_ENABLED=true\nSEAL_JIRA_URL=https://wrong.invalid\n"
@@ -34,6 +35,10 @@ def test_team_model_opt_in_loads_only_gateway_fields(ledger, tmp_path, monkeypat
     combined = with_team_models(cfg, models_file)
     assert not cfg.model_enabled and not cfg.dsh_key
     assert combined.model_enabled and combined.dsh_allow_loopback
+    assert (
+        combined.gemini_key.get_secret_value() == "fake-gemini"
+        and combined.gemini_model == "gemini-demo"
+    )
     assert combined.openai_models == ["mock-responses"]
     assert combined.openai_key.get_secret_value() == "process-key"
     assert combined.dsh_key.get_secret_value() == "fake-dsh"

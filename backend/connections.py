@@ -11,6 +11,7 @@ import httpx
 from pydantic import Field
 from sqlalchemy import select
 
+from . import gemini
 from .contracts import Closed, Problem
 from .database import ConnectionCheck, uid
 from .ledger import utc
@@ -20,7 +21,7 @@ from .routing import unavailable
 from .settings import Settings
 
 Status = Literal["RUNNING", "VERIFIED", "DENIED", "UNAVAILABLE", "UNCONFIRMED", "UNKNOWN"]
-MODEL_SERVICES = {"openai_gpt": "OpenAI", "DSH": "DSH", "kimi": "Kimi"}
+MODEL_SERVICES = {"openai_gpt": "OpenAI", "DSH": "DSH", "kimi": "Kimi", "gemini": "Gemini"}
 APP_URL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
 
 
@@ -90,6 +91,8 @@ def host(url):
 
 
 def model_url(cfg, service):
+    if service == "gemini":
+        return gemini.MODELS
     if service == "openai_gpt":
         return "https://api.openai.com/v1/models"
     url = (cfg.dsh_url if service == "DSH" else cfg.kimi_url).rstrip("/")
@@ -108,7 +111,7 @@ def model_entry(cfg: Settings, catalog: Catalog, service: Service):
         ref(prefix + "_KEY", key, "供应商 API Key"),
         ref(prefix + "_MODEL", allowed, "至少一个授权 ID，也可用对应的 _MODELS 列表"),
     ]
-    if service != "openai_gpt":
+    if service in ("DSH", "kimi"):
         fields.append(
             ref(
                 prefix + "_URL",
@@ -137,7 +140,11 @@ def model_entry(cfg: Settings, catalog: Catalog, service: Service):
         + str(sum(p.provider == service for p in catalog.profiles))
         + " 个模型",
         host=host(endpoint),
-        action="读取模型目录，核对所选 ID 是否可见。不提交提示词，不验证生成权限。",
+        action=(
+            "读取所选模型的信息，核对是否支持 generateContent。不会发送提示词或 Jira 内容。"
+            if service == "gemini"
+            else "读取模型目录，核对所选 ID 是否可见。不提交提示词，不验证生成权限。"
+        ),
         fields=fields,
         targets=targets,
     )
@@ -297,6 +304,10 @@ def request(cfg, client, svc, target):
                 "app_secret": cfg.feishu_app_secret.get_secret_value(),
             },
         )
+    if svc == "gemini":
+        return client.get(
+            f"{gemini.MODELS}/{gemini.model_id(target)}", headers=gemini.headers(cfg.gemini_key)
+        )
     key = {"DSH": cfg.dsh_key, "kimi": cfg.kimi_key, "openai_gpt": cfg.openai_key}[svc]
     return client.get(
         model_url(cfg, svc), headers={"Authorization": "Bearer " + key.get_secret_value()}
@@ -305,7 +316,7 @@ def request(cfg, client, svc, target):
 
 def interpret(response, svc, target, catalog):
     status = response.status_code
-    if status in (401, 403):
+    if status in (401, 403) or (svc == "gemini" and status == 400):
         return "DENIED", "访问被拒绝，请核对凭据与读取权限"
     if status == 404 and svc == "gitlab":
         return (
@@ -352,6 +363,10 @@ def interpret(response, svc, target, catalog):
             return "VERIFIED", "应用身份已通过验证，未测试消息权限"
     else:
         profile = next(p for p in catalog.profiles if p.id == target and p.provider == svc)
+        if svc == "gemini":
+            if gemini.supported_id(data) == profile.model:
+                return "VERIFIED", "指定 Gemini 模型支持 generateContent，未进行推理"
+            return "UNCONFIRMED", "请核对模型 ID 及文本生成能力"
         if isinstance(data.get("data"), list):
             if any(
                 isinstance(row, dict) and row.get("id") == profile.model for row in data["data"]
@@ -372,7 +387,12 @@ def probe(cfg, svc, target, catalog, transport):
             else True,
             headers={"Accept": "application/json"},
         ) as client:
-            return interpret(request(cfg, client, svc, target), svc, target, catalog)
+            remote = target
+            if svc == "gemini":
+                remote = next(
+                    p.model for p in catalog.profiles if p.id == target and p.provider == svc
+                )
+            return interpret(request(cfg, client, svc, remote), svc, target, catalog)
     except httpx.TimeoutException:
         return "UNKNOWN", "连接超时，结果未知，未自动重试"
     except (httpx.HTTPError, httpx.InvalidURL):

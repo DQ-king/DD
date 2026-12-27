@@ -122,6 +122,8 @@ def external(ledger, item, handler, model="DSH"):
         dsh_url="https://dsh.example.org/v1",
         openai_key="synthetic",
         openai_model="demo-gpt",
+        gemini_key="synthetic",
+        gemini_model="gemini-demo",
         kimi_model="demo-kimi",
         kimi_url="https://kimi.example.org/v1",
         kimi_key="synthetic",
@@ -146,8 +148,15 @@ def external(ledger, item, handler, model="DSH"):
     return f, body
 
 
-def reply(gpt=False):
+def reply(gpt=False, *, gemini=False):
     content = json.dumps({"steps": ["核对影响", "询问后续安排"], "questions": ["何时反馈？"]})
+    if gemini:
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": content}]}}]
+            },
+        )
     return httpx.Response(
         200,
         json={
@@ -158,17 +167,24 @@ def reply(gpt=False):
     )
 
 
-@pytest.mark.parametrize("model", ["DSH", "kimi_plan", "openai_gpt"])
+@pytest.mark.parametrize("model", ["DSH", "kimi_plan", "openai_gpt", "gemini"])
 def test_remote_requires_consent_and_only_sends_confirmed_fields(ledger, item, model):
     calls = []
 
     def handle(req):
         data = json.loads(req.content)
-        raw = data["input"] if model == "openai_gpt" else data["messages"][-1]["content"]
+        if model == "gemini":
+            raw = data["contents"][0]["parts"][0]["text"]
+            assert set(data["generationConfig"]["responseJsonSchema"]["required"]) == {
+                "steps",
+                "questions",
+            }
+        else:
+            raw = data["input"] if model == "openai_gpt" else data["messages"][-1]["content"]
         calls.append(json.loads(raw))
         for value in (item.title, item.assignee, item.key, item.evidence_ref):
             assert value not in raw
-        return reply(model == "openai_gpt")
+        return reply(model == "openai_gpt", gemini=model == "gemini")
 
     f, body = external(ledger, item, handle, model)
     with pytest.raises(Problem):

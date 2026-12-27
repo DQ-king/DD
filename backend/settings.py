@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from . import gemini
 from .roster import Roster
 
 PEOPLE = {"lin": "林夏", "chen": "陈远", "shen": "沈悦", "li": "李明哲", "su": "苏晓"}
@@ -52,6 +53,9 @@ class Settings(BaseSettings):
     # These optional adapters only classify the user's question. Jira evidence
     # stays in the local rules engine. No credentials = no model traffic.
     model_enabled: bool = False
+    gemini_key: SecretStr = SecretStr("")
+    gemini_model: str = ""
+    gemini_models: list[str] = Field(default_factory=list)
     openai_key: SecretStr = SecretStr("")
     openai_model: str = ""
     dsh_url: str = ""
@@ -76,6 +80,9 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_setup(self):
         ZoneInfo(self.timezone)
+        if self.gemini_model:
+            self.gemini_model = gemini.model_id(self.gemini_model)
+        self.gemini_models = [gemini.model_id(name) for name in self.gemini_models]
         if self.gitlab_url:
             url = urlsplit(self.gitlab_url)
             if (

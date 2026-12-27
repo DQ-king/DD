@@ -36,7 +36,12 @@ const tabs = [
 ] as const
 type Tab = (typeof tabs)[number][0]
 const roles: Member['role'][] = ['协调人', '研发项目经理', 'FDE', '产品经理', '测试', '其他']
-const vendor = { openai_gpt: 'OpenAI', DSH: 'DSH', kimi: 'Kimi · Moonshot' }
+const vendor = {
+  openai_gpt: 'OpenAI',
+  gemini: 'Google · Gemini',
+  DSH: 'DSH',
+  kimi: 'Kimi · Moonshot',
+}
 const options = (pairs: Record<string, string>) =>
   Object.entries(pairs).map(([key, label]) => (
     <option key={key} value={key}>

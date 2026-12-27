@@ -174,18 +174,25 @@ def test_rehearsal_and_condition(graph, studio):
 
 
 @pytest.mark.parametrize("case", ["success", "timeout", "cancel", "changed", "lost"])
-def test_remote_per_node_consent(studio, graph, item, ledger, case):
+@pytest.mark.parametrize("model", ["DSH", "gemini"])
+def test_remote_per_node_consent(studio, graph, item, ledger, case, model):
     calls = []
 
     def handle(req):
-        calls.append(json.loads(json.loads(req.content)["messages"][-1]["content"]))
+        data = json.loads(req.content)
+        raw = (
+            data["contents"][0]["parts"][0]["text"]
+            if model == "gemini"
+            else data["messages"][-1]["content"]
+        )
+        calls.append(json.loads(raw))
         if case == "timeout":
             raise httpx.ReadTimeout("timeout")
         if case == "cancel":
             studio.advance(studio.cfg, r.id, StepCommand(action="cancel", revision=r.revision))
-        return reply()
+        return reply(gemini=model == "gemini")
 
-    f, _ = external(ledger, item, handle)
+    f, _ = external(ledger, item, handle, model)
     studio = Studio(f.directory, httpx.MockTransport(handle))
     graph.nodes[3].model = "auto"
     t = publish(studio, graph)

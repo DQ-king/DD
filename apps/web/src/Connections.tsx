@@ -32,7 +32,7 @@ type Id = Connection['id']
 type Configure = (section: 'projects' | 'models' | 'people') => void
 const groups: { title: string; ids: Id[] }[] = [
   { title: '业务系统', ids: ['jira', 'gitlab', 'feishu'] },
-  { title: '模型服务', ids: ['openai_gpt', 'DSH', 'kimi'] },
+  { title: '模型服务', ids: ['openai_gpt', 'gemini', 'DSH', 'kimi'] },
 ]
 const verdict = {
   RUNNING: '检测中',
@@ -47,6 +47,7 @@ const labels: Record<Id, string> = {
   gitlab: 'GitLab',
   feishu: '飞书',
   openai_gpt: 'OpenAI',
+  gemini: 'Gemini',
   DSH: 'DSH',
   kimi: 'Kimi',
 }
@@ -95,6 +96,21 @@ function Mark({ id }: { id: Id }) {
           />
         ))}
       </g>
+    ),
+    gemini: (
+      <>
+        <defs>
+          <linearGradient id="seal-gemini" x1="0" y1="1" x2="1" y2="0">
+            <stop stopColor="#147cef" />
+            <stop offset=".56" stopColor="#8571ed" />
+            <stop offset="1" stopColor="#e16ea4" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M16 1C17.4 10.2 21.8 14.6 31 16C21.8 17.4 17.4 21.8 16 31C14.6 21.8 10.2 17.4 1 16C10.2 14.6 14.6 10.2 16 1Z"
+          fill="url(#seal-gemini)"
+        />
+      </>
     ),
     DSH: (
       <path

@@ -20,15 +20,26 @@ const sections = [
   ['gitlab', 'GitLab', FolderGit2],
   ['feishu', '飞书', MessageCircle],
   ['openai_gpt', 'OpenAI', Sparkles],
+  ['gemini', 'Gemini', Sparkles],
   ['kimi', 'Kimi', Sparkles],
   ['DSH', 'DSH', Sparkles],
 ] as const
 
-const providers: Record<string, string> = { openai_gpt: 'openai', kimi: 'kimi', DSH: 'dsh' }
+const providers: Record<string, string> = {
+  openai_gpt: 'openai',
+  gemini: 'gemini',
+  kimi: 'kimi',
+  DSH: 'dsh',
+}
 const gitRepos = ['project-code/pof/fms', 'project-code/pof/fms/task_executor', 'project-hub/pof']
 type Values = LocalView['values']
 
-async function waitForService(previous: string, first: boolean, enabled: boolean) {
+async function waitForService(
+  previous: string,
+  first: boolean,
+  enabled: boolean,
+  selectGemini: boolean,
+) {
   for (let attempt = 0; attempt < 100; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 500))
     try {
@@ -40,7 +51,9 @@ async function waitForService(previous: string, first: boolean, enabled: boolean
       const next: LocalView | null = response.ok ? await response.json() : null
       if (response.status === 401 || (next && next.revision !== previous)) {
         const applied = next && next.values.model_enabled !== enabled ? 'mismatch' : '1'
-        location.replace('/?view=connections&applied=' + applied)
+        location.replace(
+          '/?view=connections&applied=' + applied + (selectGemini ? '&setup=gemini' : ''),
+        )
         return
       }
     } catch {
@@ -138,7 +151,12 @@ export default function LocalSetup({
       progress('已保存，正在重载本机服务…')
       edit({})
       setConfirm('')
-      await waitForService(info.revision, !saved('access_key'), !!value('model_enabled'))
+      await waitForService(
+        info.revision,
+        !saved('access_key'),
+        !!value('model_enabled'),
+        !!changes.gemini_key && !!value('model_enabled') && !value('gemini_model'),
+      )
     } catch (e) {
       warn(reason(e))
       progress('')
@@ -430,7 +448,9 @@ export default function LocalSetup({
                   <p>
                     {provider === 'openai'
                       ? 'Responses API · api.openai.com'
-                      : '兼容 OpenAI Chat Completions 的服务'}{' '}
+                      : provider === 'gemini'
+                        ? 'Google Gemini Developer API'
+                        : '兼容 OpenAI Chat Completions 的服务'}{' '}
                     · 所有项目共用该供应商凭据
                   </p>
                   {toggle(
@@ -438,7 +458,8 @@ export default function LocalSetup({
                     '启用模型服务',
                     'SEAL_MODEL_ENABLED · 对所有项目与供应商生效。',
                   )}
-                  {provider !== 'openai' && field(provider + '_url', '服务地址', 'https://…/v1')}
+                  {(provider === 'dsh' || provider === 'kimi') &&
+                    field(provider + '_url', '服务地址', 'https://…/v1')}
                   {provider === 'dsh' && (
                     <div className="ls-line">
                       <label>
@@ -463,7 +484,26 @@ export default function LocalSetup({
                     </div>
                   )}
                   {field(keyName, 'API Key', '粘贴 ' + title + ' 的 API Key', true)}
-                  {field(provider + '_model', '默认模型 ID', '按供应商提供的模型 ID 填写')}
+                  {provider === 'gemini' && (
+                    <p>
+                      <a
+                        className="ls-action"
+                        href="https://aistudio.google.com/apikey"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        在 Google AI Studio 获取 API Key ↗
+                      </a>{' '}
+                      · 密钥只发送至 generativelanguage.googleapis.com。
+                    </p>
+                  )}
+                  {field(
+                    provider + '_model',
+                    '默认模型 ID',
+                    provider === 'gemini'
+                      ? '可先留空，保存密钥后从 Google 读取模型'
+                      : '按供应商提供的模型 ID 填写',
+                  )}
                   {saved(keyName) && (
                     <div className="ls-line">
                       <button
@@ -473,6 +513,7 @@ export default function LocalSetup({
                           clear.includes(keyName) ||
                           !!changes[provider + '_url'] ||
                           !fields.model_enabled ||
+                          !value('model_enabled') ||
                           fetching
                         }
                         onClick={getIds}
@@ -502,6 +543,7 @@ export default function LocalSetup({
                     '每行一个，保存后可在「模型管理」选择',
                   )}
                   <p>
+                    {provider === 'gemini' && '请选择支持文本和 JSON 输出的 Gemini 型号。'}
                     已保存的模型档案可在「模型管理」切换
                     ID，再到「模型路由」指定任务的首选与备用模型。
                   </p>

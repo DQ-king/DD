@@ -1,8 +1,10 @@
 # Seal · 个人工作台
 
-**v0.9 · Git 更新与全员工作台**　[Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
+**v0.9.1 · Google Gemini 接入**　[Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
 
 在 Mac 上运行 [Seal.command](scripts/Seal.command) 可将 main 分支下载到 `~/Project/FDE/DD/SealCode`，并在以后的启动中检查更新。前端已经构建好。首次运行前请停止旧版服务。脚本会从同级的 `Seal0.8.0` 目录导入 `.env` 和 `.data`。后续运行只更新代码和依赖。
+
+**使用 Gemini**　在本机打开 [Gemini 配置](http://127.0.0.1:3000/?view=connections&setup=gemini)，启用模型服务并保存 [Google AI Studio API Key](https://aistudio.google.com/apikey)。读取模型目录，选好默认型号后再次保存。在配置中心按项目授权、按任务设置路由。已有的首选与备用模型保持不变。[配置与验证方法](docs/connections.md#gemini)
 
 接通 Jira 后，首页按项目汇总最近三个自然日新建的全员事项，支持切换项目、按状态筛选、搜索和打开 Jira 原文。真实成员台账和工作流仍按项目授权。未接入时保留 7 天模拟数据。
 
@@ -16,7 +18,7 @@
 
 在「事项处理 → 模型路由」中，单独为「事项处理建议」设置项目首选与备用模型。默认由本地规则起草。使用外部模型前可核对接收方和内容，发起后不会自动切换。所有流程都基于选中的查询快照，保存仅更新 Seal 的台账。工作流中的飞书通知需要另行审批和确认。
 
-打开「连接管理」，查看 Jira、GitLab、飞书、OpenAI、DSH 和 Kimi 的配置缺口。凭据、检测和暂停状态全局共享。检查凭据前需要在服务端设置独立登录口令和所需的服务授权。在本机配置页面保存的密钥写入本机 .env，不会回显。所有外部检测均需手动确认。
+打开「连接管理」，查看 Jira、GitLab、飞书、OpenAI、Gemini、DSH 和 Kimi 的配置缺口。凭据、检测和暂停状态全局共享。检查凭据前需要在服务端设置独立登录口令和所需的服务授权。在本机配置页面保存的密钥写入本机 .env，不会回显。所有外部检测均需手动确认。
 
 点击「评测中心」，用同一组脱敏问题对照每个候选的意图判断。默认的两套本地规则可直接运行。点击「配置中心」，管理项目仓库、人员账号、模型计价与调用顺序。路由预演只计算选择结果，保存配置仅更新本地台账。
 

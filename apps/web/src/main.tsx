@@ -80,9 +80,11 @@ function App() {
   const [detail, setDetail] = useState<Item>()
   const [flowSeed, setFlowSeed] = useState(0)
   const [category, setCategory] = useState<Category>('all')
-  const [localTab, local] = useState<string | undefined>(() =>
-    new URLSearchParams(location.search).get('setup') === 'local' ? 'workspace' : undefined,
-  )
+  const [localTab, local] = useState<string | undefined>(() => {
+    const setup = new URLSearchParams(location.search).get('setup')
+    if (setup === 'local') return 'workspace'
+    if (tab === 'connections' && setup === 'gemini') return 'gemini'
+  })
   const [modal, setModal] = useState<Dialog | undefined>(() => {
     const setup = new URLSearchParams(location.search).get('setup')
     if (tab === 'connections' && (setup === 'people' || setup === 'projects')) return setup

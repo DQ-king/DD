@@ -13,9 +13,9 @@ test('工作台海豹、服务面板、移动端与脱敏模板', async ({ page 
   await expect(page.locator('.art')).toHaveCSS('background-image', /seal-desk.png/)
   await button(page, '连接管理中心').click()
   await expect(page).toHaveURL(/view=connections/)
-  await expect(page.locator('.co-row')).toHaveCount(6)
+  await expect(page.locator('.co-row')).toHaveCount(7)
   await button(page, '刷新配置').click()
-  await expect(page.locator('.co-pill', { hasText: '待配置' })).toHaveCount(6)
+  await expect(page.locator('.co-pill', { hasText: '待配置' })).toHaveCount(7)
   await button(page, '管理 Jira').click()
   await expect(button(page, '测试连接')).toBeDisabled()
   await page.getByLabel('Jira 模板类型').selectOption('bearer')
@@ -42,6 +42,11 @@ test('工作台海豹、服务面板、移动端与脱敏模板', async ({ page 
   await page.keyboard.press('Escape')
   await button(page, '检测记录').click()
   await expect(page.getByText('暂无检测记录')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await button(page, '管理 Gemini').click()
+  await expect(page.locator('.co-fields')).toContainText('SEAL_GEMINI_KEY')
+  await expect(page.locator('.co-scope')).toContainText('generativelanguage.googleapis.com')
+  await expect(button(page, '测试连接')).toBeDisabled()
   await page.keyboard.press('Escape')
   await button(page, '管理 Kimi').click()
   await button(page, '管理模型').click()
@@ -108,4 +113,49 @@ test('测试连接需要确认，单次提交后展示对应的检测记录', as
   await page.getByLabel('筛选检测服务').selectOption('jira')
   await expect(page.locator('.co-entry')).toContainText('42 ms')
   expect(history).toHaveLength(1)
+})
+
+test('本机 Gemini 配置隐藏密钥，手动获取后才能选择目录中的模型', async ({ page }) => {
+  await page.route('**/api/v1/capabilities*', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ json: { ...(await response.json()), local_config: true } })
+  })
+  await page.route('**/api/v1/local', async (route) => {
+    await route.fulfill({
+      json: {
+        revision: 'demo',
+        values: { model_enabled: true, gemini_model: '', gemini_models: [] },
+        saved: ['access_key', 'gemini_key'],
+        locked: [],
+        jira_site: '',
+        jira_limited: false,
+        managed_jira: false,
+        notice: '',
+      },
+    })
+  })
+  let requests = 0
+  await page.route('**/api/v1/local/models/gemini', async (route) => {
+    requests++
+    expect(route.request().method()).toBe('POST')
+    await route.fulfill({ json: ['gemini-demo', 'gemini-demo-pro'] })
+  })
+  await page.goto('/?view=connections&setup=gemini')
+  const key = page.locator('#ls-gemini_key')
+  await expect(key).toHaveAttribute('type', 'password')
+  await expect(key).toHaveValue('')
+  await expect(page.locator('#ls-gemini_url')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /Google AI Studio/ })).toHaveAttribute(
+    'href',
+    'https://aistudio.google.com/apikey',
+  )
+  const load = button(page, '从已保存的服务获取模型')
+  await key.fill('new-test-key')
+  await expect(load).toBeDisabled()
+  await key.clear()
+  expect(requests).toBe(0)
+  await load.click()
+  await page.getByLabel('选择默认模型').selectOption('gemini-demo-pro')
+  await expect(page.locator('#ls-gemini_model')).toHaveValue('gemini-demo-pro')
+  expect(requests).toBe(1)
 })

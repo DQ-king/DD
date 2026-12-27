@@ -24,6 +24,7 @@ uv run start.py
 | GitLab | 选择「填入 POF 预设」，输入具有 `read_api` 权限的令牌，核对仓库名单 | 可逐仓验证项目元数据，工作流可读取获授权的 MR |
 | 飞书 | 自建应用 App ID 和 App Secret | 连接测试只验证应用身份。需要通知时，另行启用发送、设置群名、chat_id 和群白名单。发送仍受工作流审批约束 |
 | OpenAI | 启用模型服务，填 API Key、默认模型 ID | 使用 OpenAI Responses API |
+| [Gemini](connections.md#gemini) | 启用模型服务，保存 Google AI Studio 的 API Key，从目录选择默认模型并再次保存 | 使用 Gemini Developer API，服务地址固定 |
 | Kimi | 启用模型服务，核对 Moonshot 地址，填 Key、模型 ID | 使用 Chat Completions |
 | DSH | 填兼容服务的地址、Key 和模型 ID。本机服务可点「使用本机 8822」 | 仅在已授权回环地址允许 HTTP。远程服务使用 HTTPS |
 

@@ -4,10 +4,11 @@ import re
 import time
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
+from . import gemini
 from .contracts import Closed, Problem
 from .database import ConnectionCheck, Database, Experiment, Preferences, Run
 from .roster import CHILD_REPO, CODE_REPO, DOCS_REPO, Roster, load_roster, sample_roster
@@ -16,7 +17,8 @@ from .settings import Settings
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 Key = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{1,23}$")]
 ModelId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
-Service = Literal["jira", "gitlab", "feishu", "openai_gpt", "DSH", "kimi"]
+Provider = Literal["openai_gpt", "DSH", "kimi", "gemini"]
+Service = Literal["jira", "gitlab", "feishu", Provider]
 
 TASKS = {
     "jira.ask": "事项问答",
@@ -61,12 +63,18 @@ class Project(Closed):
 class Profile(Closed):
     id: ModelId
     name: Name
-    provider: Literal["openai_gpt", "DSH", "kimi"]
+    provider: Provider
     model: str = Field(max_length=150, pattern=r"^[A-Za-z0-9_./:-]*$")
     enabled: bool
     note: str = Field(max_length=120)
     input_price: float | None = Field(None, ge=0, le=1000000, allow_inf_nan=False)
     output_price: float | None = Field(None, ge=0, le=1000000, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def normalize_model(self):
+        if self.provider == "gemini" and self.model:
+            self.model = gemini.model_id(self.model)
+        return self
 
 
 class Rule(Closed):
@@ -76,7 +84,8 @@ class Rule(Closed):
 
 
 class Catalog(Closed):
-    paused_connections: list[Service] = Field(default_factory=list, max_length=6)
+    schema_version: Literal[2] = 2
+    paused_connections: list[Service] = Field(default_factory=list, max_length=7)
     revision: int = Field(ge=0)
     projects: list[Project] = Field(min_length=1, max_length=25)
     profiles: list[Profile] = Field(max_length=32)
@@ -163,6 +172,14 @@ def defaults(cfg: Settings):
                 enabled=True,
                 note="用于非代码任务规划和意图评测。独立于受限的代码评审流程。",
             ),
+            Profile(
+                id="gemini",
+                name="Gemini",
+                provider="gemini",
+                model=cfg.gemini_model or next(iter(cfg.gemini_models), ""),
+                enabled=True,
+                note="Google Gemini，可用于事项问答、拟定跟进步骤和生成工作流草稿。",
+            ),
         ],
         rules=[],
     )
@@ -175,6 +192,7 @@ def providers(cfg: Settings):
             "openai_gpt": [cfg.openai_model, *cfg.openai_models],
             "DSH": [cfg.dsh_model, *cfg.dsh_models],
             "kimi": [cfg.kimi_model, *cfg.kimi_models],
+            "gemini": [cfg.gemini_model, *cfg.gemini_models],
         }.items()
     }
 
@@ -184,6 +202,7 @@ def connected(cfg: Settings):
         "openai_gpt": bool(cfg.openai_key),
         "DSH": bool(cfg.dsh_url and cfg.dsh_key),
         "kimi": bool(cfg.kimi_url and cfg.kimi_key),
+        "gemini": bool(cfg.gemini_key),
     }
 
 
@@ -292,12 +311,24 @@ class Directory:
         data = Catalog.model_validate(doc)
         # A saved catalog may predate setup. Replace only built-in placeholders, never custom IDs.
         builtins = {p.id: p for p in defaults(self.cfg).profiles}
+        # Once the upgraded catalog is saved, a deliberate deletion stays deleted.
+        added = builtins["gemini"]
+        if (
+            "schema_version" not in doc
+            and len(data.profiles) < 32
+            and not any(
+                m.id == added.id or m.name == added.name or m.provider == added.provider
+                for m in data.profiles
+            )
+        ):
+            data.profiles.append(added)
         for profile in data.profiles:
             initial = builtins.get(profile.id)
             placeholder = {
                 "DSH": "deepseek-v4-flash",
                 "kimi_plan": "kimi-k3.1-pro",
                 "openai_gpt": "",
+                "gemini": "",
             }
             if (
                 initial

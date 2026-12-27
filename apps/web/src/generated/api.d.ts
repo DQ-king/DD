@@ -700,8 +700,14 @@ export interface components {
         };
         /** Catalog */
         Catalog: {
+            /**
+             * Schema Version
+             * @default 2
+             * @constant
+             */
+            schema_version: 2;
             /** Paused Connections */
-            paused_connections?: ("jira" | "gitlab" | "feishu" | "openai_gpt" | "DSH" | "kimi")[];
+            paused_connections?: ("jira" | "gitlab" | "feishu" | "openai_gpt" | "DSH" | "kimi" | "gemini")[];
             /** Revision */
             revision: number;
             /** Projects */
@@ -728,7 +734,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "jira" | "gitlab" | "feishu" | "openai_gpt" | "DSH" | "kimi";
+            service: "jira" | "gitlab" | "feishu" | "openai_gpt" | "DSH" | "kimi" | "gemini";
             /** Target */
             target: string;
             /** Snapshot */
@@ -754,7 +760,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "jira" | "gitlab" | "feishu" | "openai_gpt" | "DSH" | "kimi";
+            id: "jira" | "gitlab" | "feishu" | "openai_gpt" | "DSH" | "kimi" | "gemini";
             /**
              * Paused
              * @default false
@@ -1340,7 +1346,7 @@ export interface components {
              * Provider
              * @enum {string}
              */
-            provider: "openai_gpt" | "DSH" | "kimi";
+            provider: "openai_gpt" | "DSH" | "kimi" | "gemini";
             /** Model */
             model: string;
             /** Enabled */
@@ -2021,7 +2027,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                service: "openai_gpt" | "DSH" | "kimi";
+                service: "openai_gpt" | "DSH" | "kimi" | "gemini";
             };
             cookie?: never;
         };
@@ -2674,7 +2680,7 @@ export interface operations {
                 "Idempotency-Key": string;
             };
             path: {
-                service: "jira" | "gitlab" | "feishu" | "openai_gpt" | "DSH" | "kimi";
+                service: "jira" | "gitlab" | "feishu" | "openai_gpt" | "DSH" | "kimi" | "gemini";
             };
             cookie?: never;
         };

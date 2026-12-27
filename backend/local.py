@@ -8,7 +8,6 @@ import secrets
 import tempfile
 import threading
 from pathlib import Path
-from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -17,10 +16,11 @@ from fastapi import BackgroundTasks, Request
 from pydantic import Field, ValidationError
 from pydantic_settings import SettingsError
 
+from . import gemini
 from .connections import model_url, request
 from .contracts import Closed, Problem
 from .pof import discover
-from .preferences import Directory
+from .preferences import Directory, Provider
 from .roster import CHILD_REPO, CODE_REPO, DOCS_REPO, GITLAB_SITE, JIRA_SITE, PROJECT, load_roster
 from .settings import Settings
 
@@ -32,12 +32,13 @@ SECRET_FIELDS = {
     "feishu_app_id",
     "feishu_app_secret",
     "openai_key",
+    "gemini_key",
     "kimi_key",
     "dsh_key",
 }
 PROVIDER_FIELDS = {
     f"{provider}_{suffix}"
-    for provider in ("openai", "kimi", "dsh")
+    for provider in ("openai", "kimi", "dsh", "gemini")
     for suffix in ("model", "models")
 }
 PUBLIC_FIELDS = PROVIDER_FIELDS | {
@@ -63,6 +64,7 @@ LIST_FIELDS = {
     "allowed_gitlab_projects",
     "allowed_feishu_chats",
     "openai_models",
+    "gemini_models",
     "kimi_models",
     "dsh_models",
 }
@@ -383,6 +385,11 @@ class LocalConfig:
                 except ValidationError as exc:
                     errors = exc.errors(include_input=False, include_url=False)
                     for err in errors:
+                        if err["msg"].startswith("Value error, Gemini"):
+                            raise Problem(
+                                422,
+                                "请填写以 gemini- 开头的模型 ID，或从保存后的 Google 服务获取模型。",
+                            ) from None
                         if err["msg"].startswith("Value error, 模型地址"):
                             raise Problem(
                                 422,
@@ -444,7 +451,7 @@ def register_local(app, local, directory):
         return {"saved": True}
 
     @app.post("/api/v1/local/models/{service}")
-    def list_models(req: Request, service: Literal["openai_gpt", "DSH", "kimi"]) -> list[str]:
+    def list_models(req: Request, service: Provider) -> list[str]:
         check_local(req)
         cfg = directory.cfg
         if not local or not cfg.access_key or not cfg.model_enabled:
@@ -461,6 +468,8 @@ def register_local(app, local, directory):
                 follow_redirects=False,
                 trust_env=not url.startswith("http://"),
             ) as client:
+                if service == "gemini":
+                    return gemini.list_models(client, cfg.gemini_key)
                 response = request(cfg, client, service, "")
                 response.raise_for_status()
                 rows = response.json()["data"]

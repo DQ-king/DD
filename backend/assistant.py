@@ -6,6 +6,7 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict
 
+from . import gemini
 from .contracts import Answer, Problem, Question
 from .ledger import Ledger
 from .settings import Settings
@@ -31,6 +32,8 @@ class ModelGateway:
         if c.model_enabled:
             if c.openai_key and c.openai_model:
                 result.append("openai_gpt")
+            if c.gemini_key and c.gemini_model:
+                result.append("gemini")
             if c.dsh_url and c.dsh_key and c.dsh_model:
                 result.append("DSH")
             if c.kimi_url and c.kimi_key and c.kimi_model:
@@ -84,6 +87,10 @@ class ModelGateway:
                 "max_output_tokens": limit,
             }
             key = c.openai_key
+        elif provider == "gemini":
+            url = f"{gemini.MODELS}/{gemini.model_id(c.gemini_model)}:generateContent"
+            body = gemini.payload(instruction, text, schema, limit)
+            key = c.gemini_key
         else:
             kimi = provider == "kimi"
             url = (c.kimi_url if kimi else c.dsh_url).rstrip("/")
@@ -105,11 +112,17 @@ class ModelGateway:
                 follow_redirects=False,
                 trust_env=not url.startswith("http://"),
             ) as client:
-                r = client.post(
-                    url, json=body, headers={"Authorization": "Bearer " + key.get_secret_value()}
+                headers = (
+                    gemini.headers(key)
+                    if provider == "gemini"
+                    else {"Authorization": "Bearer " + key.get_secret_value()}
                 )
+                r = client.post(url, json=body, headers=headers)
                 r.raise_for_status()
                 obj = r.json()
+            if provider == "gemini":
+                content, self.usage = gemini.parse(obj)
+                return schema.model_validate_json(content)
             usage = obj.get("usage")
             if isinstance(usage, dict):
                 counts = (
@@ -139,6 +152,7 @@ class ModelGateway:
             httpx.HTTPError,
             KeyError,
             StopIteration,
+            RecursionError,
             IndexError,
             ValueError,
             TypeError,

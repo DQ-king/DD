@@ -5,7 +5,7 @@ test('本地盲评、逐条核对、移动布局、导出与复用', async ({ pa
   await page.goto('/')
   await button('评测中心').click()
   await expect(page).toHaveURL(/view=evaluation/)
-  await expect(page.locator('.ev-choice:disabled')).toHaveCount(3)
+  await expect(page.locator('.ev-choice:disabled')).toHaveCount(4)
   await button('开始评测').click()
   await expect(page.locator('.ev-insight')).toContainText('未调用外部模型')
   const models = page.locator('.ev-metrics tbody tr')

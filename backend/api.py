@@ -108,7 +108,7 @@ def create_app(
             thread.join(timeout=3)
         db.engine.dispose()
 
-    app = FastAPI(title="Seal", version="0.9.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Seal", version="0.9.1", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.ledger = ledger
     app.state.pilot_scope = (
         scoped(cfg, directory.read().project(cfg.project)).namespace if pilot else None

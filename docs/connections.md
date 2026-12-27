@@ -16,6 +16,16 @@ v0.5 的[事项处理](issue-processing.md)也遵守全局连接暂停和项目�
 - **测试连接**需要在弹窗确认服务主机、项目和目标。一次确认只执行一个目标的检测。回到列表查看最近检测，点击「检测记录」可按服务筛选当前范围内最新 60 条。
 - **暂停连接**与**恢复连接**对当前工作台的全部项目生效。暂停模型服务会影响该供应商的问答、评测与路由预演，其他已授权的候选仍按既有规则选择。暂停 Jira 禁止新建和恢复真实查询，已存快照及模拟数据可用。GitLab 和飞书暂停也会阻止对应的真实工作流工具调用。通知配置详见[交付跟进实战](business-workflow.md)。恢复不会主动发起外部请求，也不扩大服务端授权。
 
+## Gemini
+
+本机版使用 Google Gemini Developer API。所有项目共用一份密钥，项目授权和任务路由单独设置。升级后，已有的首选和备用顺序保持不变。
+
+1. 在 [Google AI Studio](https://aistudio.google.com/apikey) 获取 API Key。打开 [本机配置 → Gemini](http://127.0.0.1:3000/?view=connections&setup=gemini)，开启「启用模型服务」，粘贴 Key，点「保存并应用」。首次使用 Seal 还需在「工作台」设置登录口令。密钥保存在本机私有 `.env` 中，页面不会回显。
+2. 可以先留空「默认模型 ID」。重载后点「从已保存的服务获取模型」，从列表选择支持文本和 JSON 输出的型号，再次保存。也可以直接填写模型 ID，允许带 `models/` 前缀。其他授权 ID 每行一个。目录只做初筛，部分型号可能没有结构化输出权限。
+3. 在「连接管理 → Gemini」点「测试连接」，核对目标后确认。Seal 只读取该模型的信息，不发送业务内容。检测成功说明模型可见并声明支持 `generateContent`。若未看到 Gemini 档案，请在「配置中心 → 模型管理」新增，选择「Google · Gemini」和已授权的 ID。曾修改过档案的用户也可在这里切换 ID。
+4. 在「项目管理」为目标项目打开「允许使用外部模型」。在「模型路由」选中该项目和任务，将 Gemini 设为首选或备用，预演并保存。仅想试用时，可在「问 Seal」手动选择 Gemini，无需改动默认路由。
+5. 用一条脱敏问题验证生成，例如“有哪些高优事项？”。确认接收方后提交并查看路由依据。真实生成受账号配额和计费规则约束。评测中心统计输出量时会计入 Google 返回的思考 token。
+
 ## 2　手动管理 API 和独立 Worker 的部署
 
 1. 保持模拟模式，先核对项目、人员和仓库对应关系，在服务面板下载所需模板。可以分别检测获授权的 Jira 项目和 GitLab 仓库。
@@ -32,6 +42,7 @@ v0.5 的[事项处理](issue-processing.md)也遵守全局连接暂停和项目�
 | Jira Cloud | `SEAL_JIRA_AUTH_MODE=basic`、账号邮箱 `SEAL_JIRA_ACCOUNT` 和 API Token，人员用 accountId，其他必填字段同上 | 请求 `GET /rest/api/3/mypermissions`。未核验搜索结果、建单或状态流转 |
 | GitLab | `SEAL_GITLAB_URL` 填 HTTPS 根地址，`SEAL_GITLAB_TOKEN` 使用只读令牌，`SEAL_ALLOWED_GITLAB_PROJECTS` 填完整路径 JSON 数组。目标必须同时出现在项目配置中 | 请求 `GET /api/v4/projects/{编码后的路径}`，核对数字 ID 和完整路径。公开项目也可能可读。未检查代码、MR、分支或写入权限 |
 | 飞书 | `SEAL_FEISHU_APP_ID` 与 `SEAL_FEISHU_APP_SECRET`，仅限自建应用 | 调用飞书官方 `tenant_access_token/internal` 签发租户令牌，核对成功码、令牌和有效期后丢弃。未检查聊天权限、通讯录、消息投递或 Webhook |
+| Gemini | `SEAL_MODEL_ENABLED=true`、`SEAL_GEMINI_KEY`、`SEAL_GEMINI_MODEL`，可选 `SEAL_GEMINI_MODELS` | 用 `x-goog-api-key` 请求 Google 的 `GET /v1beta/models/{id}`，不发起推理 |
 | OpenAI、DSH、Kimi | `SEAL_MODEL_ENABLED=true`、对应的服务地址、密钥和授权模型 ID。启用所选模型配置。发送业务内容另需项目授权 | 请求 `GET /v1/models`，核对目录中是否存在该 ID。不提交提示词。未列出时显示「未确认」，某些代理不支持该接口 |
 
 DSH 与 Kimi 支持以 `/v1` 或 `/v1/chat/completions` 结尾的地址。DSH 本地 HTTP 需额外开启 `SEAL_DSH_ALLOW_LOOPBACK=true`。回环地址仅能指向后端所在的网络命名空间，云端的 `127.0.0.1` 无法直连个人电脑上的服务。无需给浏览器提供任何上游凭据。

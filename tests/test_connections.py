@@ -41,6 +41,8 @@ def ready(ledger, **kw):
         "feishu_app_secret": SECRET,
         "model_enabled": True,
         "openai_key": SECRET,
+        "gemini_key": SECRET,
+        "gemini_model": "gemini-demo",
         "openai_model": "demo-gpt",
         "dsh_key": SECRET,
         "dsh_model": "demo-dsh",
@@ -67,7 +69,9 @@ def request(checks, service):
     return CheckRequest(snapshot=item.snapshot, target=item.targets[0].name, confirmed=True)
 
 
-@pytest.mark.parametrize("service", ["jira", "gitlab", "feishu", "openai_gpt", "DSH", "kimi"])
+@pytest.mark.parametrize(
+    "service", ["jira", "gitlab", "feishu", "openai_gpt", "DSH", "kimi", "gemini"]
+)
 def test_probe_traffic_and_redacted_evidence(ledger, service):
     d = ready(ledger)
     calls = []
@@ -86,7 +90,18 @@ def test_probe_traffic_and_redacted_evidence(ledger, service):
             obj = {"code": 0, "tenant_access_token": "temporary-only", "expire": 3600}
         else:
             assert req.method == "GET" and not req.content
-            if service == "gitlab":
+            if service == "gemini":
+                assert req.headers["x-goog-api-key"] == SECRET
+                assert "authorization" not in req.headers
+                assert (
+                    str(req.url)
+                    == "https://generativelanguage.googleapis.com/v1beta/models/gemini-demo"
+                )
+                obj = {
+                    "name": "models/gemini-demo",
+                    "supportedGenerationMethods": ["generateContent"],
+                }
+            elif service == "gitlab":
                 assert req.headers["PRIVATE-TOKEN"] == SECRET
                 assert req.url.raw_path == b"/api/v4/projects/project-code%2Fpof%2Ffms"
                 obj = {"id": 55, "path_with_namespace": REPO}
@@ -156,6 +171,19 @@ def test_probe_traffic_and_redacted_evidence(ledger, service):
         ("kimi", 200, {}, "UNCONFIRMED"),
         ("gitlab", 302, {}, "UNCONFIRMED"),
         ("openai_gpt", 403, {}, "DENIED"),
+        ("gemini", 400, {"error": {"message": SECRET}}, "DENIED"),
+        (
+            "gemini",
+            200,
+            {"name": "models/gemini-other", "supportedGenerationMethods": ["generateContent"]},
+            "UNCONFIRMED",
+        ),
+        (
+            "gemini",
+            200,
+            {"name": "models/gemini-demo", "supportedGenerationMethods": ["embedContent"]},
+            "UNCONFIRMED",
+        ),
         ("DSH", 503, {}, "UNAVAILABLE"),
         ("jira", 0, {}, "UNKNOWN"),
     ],

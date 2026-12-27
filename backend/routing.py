@@ -172,7 +172,12 @@ def decide(
 
 
 def provider_config(cfg: Settings, m: Profile):
-    field = {"openai_gpt": "openai_model", "DSH": "dsh_model", "kimi": "kimi_model"}[m.provider]
+    field = {
+        "openai_gpt": "openai_model",
+        "DSH": "dsh_model",
+        "kimi": "kimi_model",
+        "gemini": "gemini_model",
+    }[m.provider]
     return cfg.model_copy(update={field: m.model})
 
 

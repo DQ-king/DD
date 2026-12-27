@@ -100,6 +100,7 @@ def test_api_denies_unavailable_and_hides_input(ledger):
         ("DSH", "DSH", "flash-test"),
         ("kimi_plan", "kimi", "pro-test"),
         ("openai_gpt", "openai_gpt", "gpt-test"),
+        ("gemini", "gemini", "gemini-demo"),
     ],
 )
 def test_remote_consent_blind_scoring_and_cost(ledger, profile, provider, model):
@@ -113,6 +114,8 @@ def test_remote_consent_blind_scoring_and_cost(ledger, profile, provider, model)
         dsh_key="dummy",
         kimi_key="dummy",
         kimi_model="pro-test",
+        gemini_model="gemini-demo",
+        gemini_key="dummy",
         openai_model="gpt-test",
         openai_key="dummy",
     )
@@ -127,10 +130,27 @@ def test_remote_consent_blind_scoring_and_cost(ledger, profile, provider, model)
 
     def transport(request):
         obj = json.loads(request.content)
-        assert obj["model"] == model
+        if provider != "gemini":
+            assert obj["model"] == model
         assert "expected" not in obj and "FEL2WD" not in request.content.decode()
         calls.append(obj)
         reply = '{"intent":"urgent"}'
+        if provider == "gemini":
+            assert request.url.path == "/v1beta/models/gemini-demo:generateContent"
+            assert obj["contents"][0]["parts"] == [{"text": DEFAULTS[0].question}]
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"finishReason": "STOP", "content": {"parts": [{"text": reply}]}}
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 100,
+                        "candidatesTokenCount": 9,
+                        "thoughtsTokenCount": 11,
+                    },
+                },
+            )
         if provider == "openai_gpt":
             assert obj["input"] == DEFAULTS[0].question and not obj["store"]
             return httpx.Response(
