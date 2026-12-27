@@ -1,0 +1,704 @@
+"""Project-scoped drafts, immutable releases and resumable graph runs."""
+
+import json
+import time
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from . import business
+from .assistant import ModelGateway
+from .connections import host
+from .contracts import Closed, Item, Problem
+from .database import Case, Dispatch, Observation, StudioRelease, StudioRun, StudioTemplate, uid
+from .flows import (
+    INSTRUCTION,
+    PRIVATE,
+    Advice,
+    FlowChoice,
+    FlowStart,
+    Mode,
+    choices,
+    numbered,
+    resolve,
+    source,
+)
+from .graph import (
+    READS,
+    Graph,
+    NodeKey,
+    RunState,
+    Stage,
+    Walk,
+    assemble,
+    compile_graph,
+    input_fields,
+    progress,
+)
+from .ledger import utc
+from .routing import provider_config
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+Ref = Annotated[str, StringConstraints(pattern="^[a-f0-9]{32}$")]
+
+
+class SaveDraft(Closed):
+    id: Ref | None = None
+    name: Name
+    revision: int = Field(ge=0)
+    graph: Graph
+
+
+class Revision(Closed):
+    revision: int = Field(ge=1)
+
+
+class Release(Closed):
+    id: str
+    number: int
+    name: str
+    created: datetime
+    graph: Graph
+
+
+class Template(Closed):
+    id: str
+    name: str
+    revision: int
+    latest: int
+    graph: Graph
+    updated: datetime
+    release_id: str | None
+    changed: bool
+
+
+class RunHead(Closed):
+    id: str
+    release: str
+    name: str
+    number: int
+    state: RunState
+    key: str
+    title: str
+    updated: datetime
+
+
+class StudioHome(Closed):
+    repositories: list[str]
+    destination: str
+    notification_blocked: str
+    templates: list[Template]
+    engines: list[FlowChoice]
+    history: list[RunHead]
+
+
+class StartGraph(Closed):
+    repo: str = Field("", max_length=200)
+    iid: int | None = Field(None, ge=1, le=2147483647, strict=True)
+    release: Ref
+    evidence: Ref
+    mode: Mode
+
+
+class StepCommand(Revision):
+    action: Literal[
+        "submit",
+        "confirm_model",
+        "confirm_read",
+        "approve",
+        "reject",
+        "renew",
+        "send",
+        "reconcile",
+        "cancel",
+    ]
+    node: NodeKey | None = None
+    text: str = Field(default="", max_length=32000)
+    recipient: str = Field(default="", max_length=200)
+    fields: dict[str, str] = Field(default_factory=dict, max_length=6)
+
+
+class Instance(Walk):
+    id: str
+    revision: int
+    mode: Mode
+    needs_approval: bool = False
+    release: Release
+    item: Item
+    updated: datetime
+
+
+def release_view(r):
+    return Release(id=r.id, number=r.number, name=r.name, created=utc(r.created), graph=r.graph)
+
+
+def template_view(t, r):
+    graph = Graph.model_validate(t.graph)
+    return Template(
+        id=t.id,
+        name=t.name,
+        revision=t.revision,
+        latest=t.latest,
+        graph=graph,
+        updated=utc(t.updated),
+        release_id=r.id if r else None,
+        changed=not r
+        or t.name != r.name
+        or graph.execution() != Graph.model_validate(r.graph).execution(),
+    )
+
+
+def state(r):
+    return "UNKNOWN" if r.state == "RUNNING" and time.time() - r.updated > 150 else r.state
+
+
+def stages(row):
+    steps = {k: Stage.model_validate(v) for k, v in row.steps.items()}
+    if state(row) == "UNKNOWN":
+        for step in steps.values():
+            if step.status == "RUNNING":
+                step.status = "UNKNOWN"
+                step.output = "请求结果未知，请先核实远端记录。不会自动重试。"
+    return steps
+
+
+def persist(row, walk):
+    row.steps = walk.model_dump(mode="json")["steps"]
+    row.state = walk.state
+    row.revision += 1
+    row.updated = time.time()
+
+
+def one(s, stmt):
+    row = s.scalar(stmt)
+    if not row:
+        raise Problem(404, "当前项目没有这条工作流记录")
+    return row
+
+
+def current(t):
+    return select(StudioRelease).where(
+        StudioRelease.template == t.id, StudioRelease.number == t.latest
+    )
+
+
+class Studio:
+    def __init__(self, directory, transport=None):
+        self.directory = directory
+        self.db = directory.db
+        self.cfg = directory.cfg
+        self.transport = transport
+        self.session = uid()
+
+    def home(self, scope):
+        with self.db.session() as s:
+            self.directory.guard(s, scope)
+            engines, _ = choices(self.cfg, self.directory.read(s), scope.project)
+            templates = s.execute(
+                select(StudioTemplate, StudioRelease)
+                .outerjoin(
+                    StudioRelease,
+                    (StudioRelease.template == StudioTemplate.id)
+                    & (StudioRelease.number == StudioTemplate.latest),
+                )
+                .where(StudioTemplate.scope == scope.namespace)
+                .order_by(StudioTemplate.updated.desc())
+            )
+            rows = s.execute(
+                select(StudioRun, StudioRelease, Observation)
+                .join(StudioRelease, StudioRun.release == StudioRelease.id)
+                .join(Observation, StudioRun.evidence == Observation.evidence)
+                .where(StudioRun.scope == scope.namespace)
+                .order_by(StudioRun.updated.desc())
+                .limit(60)
+            )
+            history = []
+            for row, r, obs in rows:
+                history.append(
+                    RunHead(
+                        id=row.id,
+                        release=r.id,
+                        name=r.name,
+                        number=r.number,
+                        key=obs.snapshot["key"],
+                        title=obs.snapshot["title"],
+                        state=state(row),
+                        updated=utc(row.updated),
+                    )
+                )
+            catalog = self.directory.read(s)
+            project = catalog.project(scope.project)
+            destination, blocked = business.destination(scope, catalog)
+            return StudioHome(
+                repositories=business.repositories(scope, project),
+                destination=destination,
+                notification_blocked=blocked,
+                templates=[template_view(t, r) for t, r in templates],
+                engines=engines,
+                history=history,
+            )
+
+    def template(self, s, scope, tid, revision=None):
+        t = one(
+            s,
+            select(StudioTemplate).where(
+                StudioTemplate.scope == scope.namespace, StudioTemplate.id == tid
+            ),
+        )
+        if revision is not None and t.revision != revision:
+            raise Problem(409, "草稿已在其他页面更新。请先导出你的改动，刷新后再核对。")
+        return t
+
+    def save(self, scope, body: SaveDraft):
+        if PRIVATE.search(body.name):
+            raise Problem(422, "请移除模板名称中的敏感信息或链接")
+        with self.db.transaction() as s:
+            self.directory.guard(s, scope)
+            same = s.scalar(
+                select(StudioTemplate.id).where(
+                    StudioTemplate.scope == scope.namespace, StudioTemplate.name == body.name
+                )
+            )
+            if same and same != body.id:
+                raise Problem(409, "已有同名工作流，请换一个名称")
+            if body.id:
+                t = self.template(s, scope, body.id, body.revision)
+                t.revision += 1
+            else:
+                if body.revision != 0:
+                    raise Problem(409, "新模板请从初始版本创建")
+                t = StudioTemplate(scope=scope.namespace, revision=1, latest=0)
+                s.add(t)
+            t.name = body.name
+            t.graph = body.graph.model_dump(mode="json", exclude_none=True)
+            t.updated = time.time()
+            s.flush()
+            return template_view(t, s.scalar(current(t)))
+
+    def publish(self, scope, tid, revision):
+        with self.db.transaction() as s:
+            self.directory.guard(s, scope)
+            t = self.template(s, scope, tid, revision)
+            graph = Graph.model_validate(t.graph)
+            compile_graph(graph)
+            known = {"auto", "local", *(m.id for m in self.directory.read(s).profiles if m.enabled)}
+            if any(n.model and n.model not in known for n in graph.nodes):
+                raise Problem(422, "存在已移除或停用的模型，请重新选择")
+            last = s.scalar(current(t))
+            if last and not template_view(t, last).changed:
+                return template_view(t, last)
+            t.revision += 1
+            t.latest += 1
+            t.updated = time.time()
+            r = StudioRelease(
+                template=t.id, number=t.latest, name=t.name, graph=t.graph, created=t.updated
+            )
+            s.add(r)
+            s.flush()
+            return template_view(t, r)
+
+    def versions(self, scope, tid):
+        with self.db.session() as s:
+            self.template(s, scope, tid)
+            return [
+                release_view(r)
+                for r in s.scalars(
+                    select(StudioRelease)
+                    .where(StudioRelease.template == tid)
+                    .order_by(StudioRelease.number.desc())
+                )
+            ]
+
+    def release(self, s, scope, rid):
+        return one(
+            s,
+            select(StudioRelease)
+            .join(StudioTemplate)
+            .where(StudioTemplate.scope == scope.namespace, StudioRelease.id == rid),
+        )
+
+    def find(self, s, scope, rid):
+        return one(
+            s, select(StudioRun).where(StudioRun.id == rid, StudioRun.scope == scope.namespace)
+        )
+
+    def view(self, s, scope, row):
+        item, _ = source(s, scope, row.evidence)
+        r = self.release(s, scope, row.release)
+        steps = stages(row)
+        stale = any(
+            v.expires
+            and (v.expires.timestamp() <= time.time() or (v.approver and v.session != self.session))
+            for v in steps.values()
+        )
+        return Instance(
+            needs_approval=stale and state(row) == "WAITING",
+            id=row.id,
+            revision=row.revision,
+            state=state(row),
+            mode=row.mode,
+            release=release_view(r),
+            item=item,
+            updated=utc(row.updated),
+            steps=steps,
+        )
+
+    def read(self, scope, rid):
+        with self.db.session() as s:
+            return self.view(s, scope, self.find(s, scope, rid))
+
+    def start(self, scope, body: StartGraph, token):
+        with self.db.transaction() as s:
+            self.directory.guard(s, scope)
+            prev = s.scalar(
+                select(StudioRun).where(
+                    StudioRun.scope == scope.namespace, StudioRun.token == token
+                )
+            )
+            if prev:
+                previous = next((v for v in stages(prev).values() if v.iid), Stage())
+                if (prev.evidence, prev.release, prev.mode, previous.repo, previous.iid) != (
+                    body.evidence,
+                    body.release,
+                    body.mode,
+                    body.repo,
+                    body.iid,
+                ):
+                    raise Problem(409, "此提交键已用于另一次运行")
+                return self.view(s, scope, prev)
+            item, complete = source(s, scope, body.evidence)
+            if not complete:
+                raise Problem(409, "本次查询尚未完成，请先完成采集")
+            release = self.release(s, scope, body.release)
+            graph = Graph.model_validate(release.graph)
+            catalog = self.directory.read(s)
+            engines = {c.id: c for c in choices(self.cfg, catalog, scope.project)[0]}
+            project = catalog.project(scope.project)
+            has_mr = any(n.kind == "gitlab" for n in graph.nodes)
+            notify = any(n.kind == "feishu" for n in graph.nodes)
+            if has_mr and (not body.iid or body.repo not in business.repositories(scope, project)):
+                raise Problem(403, "请指定已授权代码仓和 MR 编号")
+            if not has_mr and (body.iid or body.repo):
+                raise Problem(422, "此流程没有 GitLab 查询节点")
+            to, blocked = business.destination(scope, catalog)
+            if notify and blocked:
+                raise Problem(403, blocked)
+            steps = {}
+            for n in graph.nodes:
+                step = Stage(
+                    simulated=scope.mode == "fixture" and n.kind in (*READS, "approval", "feishu")
+                )
+                if n.kind in READS:
+                    step.engine = "只读查询"
+                    step.recipient = (
+                        host(scope.jira_url if n.kind == "jira" else scope.gitlab_url)
+                        if not step.simulated
+                        else ""
+                    )
+                    step.fields = (
+                        {"事项": item.key}
+                        if n.kind == "jira"
+                        else {"代码仓": body.repo, "MR": f"!{body.iid}"}
+                    )
+                    if n.kind == "gitlab":
+                        step.repo, step.iid = body.repo, body.iid
+                if notify and n.kind in ("approval", "feishu"):
+                    step.recipient = to
+                if n.kind in (*READS, "feishu") and not step.simulated:
+                    business.check_scope(scope, catalog, n.kind, step)
+                if n.model and body.mode == "assist":
+                    m = engines.get(n.model)
+                    if not m or m.reason:
+                        raise Problem(403, f"「{n.name}」模型不可用，请检查授权或选手动逐步")
+                    step.engine = m.label
+                    step.recipient = m.recipient
+                steps[n.id] = step
+            row = StudioRun(
+                scope=scope.namespace,
+                release=release.id,
+                evidence=body.evidence,
+                mode=body.mode,
+                revision=0,
+                token=token,
+                created=time.time(),
+                config=catalog.revision,
+            )
+            persist(row, progress(graph, item, body.mode, steps))
+            s.add(row)
+            s.flush()
+            return self.view(s, scope, row)
+
+    def route(self, s, scope, row, graph, node, step, item, steps):
+        body = FlowStart(
+            evidence=item.evidence_ref,
+            mode=row.mode,
+            goal=graph.goal,
+            model=node.model,
+            revision=row.config,
+            recipient=step.recipient,
+        )
+        p = resolve(self.cfg, self.directory.read(s), scope.project, body)
+        if not p or step.fields != input_fields(graph, item, node, steps) or row.mode != "assist":
+            raise Problem(409, "接收方或输入已变化，请重新发起")
+        return p
+
+    def check_business(self, s, scope, row, run, node, recheck=False):
+        catalog = self.directory.read(s)
+        if row.config != catalog.revision:
+            raise Problem(409, "项目配置已改变，请重新发起")
+        step = run.steps[node.id]
+        if not step.simulated:
+            business.check_scope(scope, catalog, node.kind, step)
+        if node.kind != "feishu":
+            return
+        if not step.simulated and not recheck:
+            for mr in run.steps.values():
+                if mr.mr_state and mr.status == "DONE":
+                    business.check_scope(scope, catalog, "gitlab", mr)
+        gate = next(run.steps[n.id] for n in run.release.graph.nodes if n.kind == "approval")
+        if (
+            gate.status != "DONE"
+            or gate.approver != scope.operator
+            or step.recipient != gate.recipient
+            or step.fields != gate.fields
+            or step.fields != {"事项": run.item.key, "正文": run.steps["review"].output}
+        ):
+            raise Problem(403, "审批人与本次通知或定稿不一致")
+        if not recheck and (
+            gate.session != self.session
+            or not gate.expires
+            or gate.expires.timestamp() <= time.time()
+        ):
+            raise Problem(409, "授权已失效，请重新审批")
+        if not step.simulated and len(business.notification(step).encode()) > 18000:
+            raise Problem(422, "通知过长，请精简定稿后重新发起")
+
+    def advance(self, scope, rid, body: StepCommand):
+        with self.db.transaction() as s:
+            self.directory.guard(s, scope)
+            row = self.find(s, scope, rid)
+            run = self.view(s, scope, row)
+            steps = run.steps
+            graph = run.release.graph
+            if run.revision != body.revision:
+                raise Problem(409, "进度已变化，请刷新核对")
+            if body.action == "cancel" and run.state in ("WAITING", "RUNNING"):
+                if any(n.kind == "feishu" and steps[n.id].status == "RUNNING" for n in graph.nodes):
+                    raise Problem(409, "已发起通知或对账，无法撤回，请等待结果")
+                for step in steps.values():
+                    if step.status in ("WAITING", "CONSENT", "RUNNING", "PENDING"):
+                        step.finish("已取消", "CANCELLED")
+                persist(row, Walk(state="CANCELLED", steps=steps))
+                return self.view(s, scope, row)
+            reconcile = body.action == "reconcile" and run.state == "UNKNOWN"
+            if (run.state != "WAITING" and not reconcile) or body.node not in steps:
+                raise Problem(409, "当前运行不接受该操作")
+            step = steps[body.node]
+            node = next(n for n in graph.nodes if n.id == body.node)
+            k = node.kind
+            if body.action in (
+                "approve",
+                "send",
+                "confirm_model",
+                "confirm_read",
+                "reconcile",
+            ) and (step.recipient != body.recipient or step.fields != body.fields):
+                raise Problem(409, "请核对本次接收方及字段")
+            if body.action == "renew" and run.needs_approval and k in ("approval", "feishu"):
+                for n in graph.nodes:
+                    if n.kind in ("approval", "feishu"):
+                        old = steps[n.id]
+                        steps[n.id] = Stage(simulated=old.simulated, recipient=old.recipient)
+            elif (
+                k == "approval"
+                and step.status == "WAITING"
+                and body.action in ("approve", "reject")
+            ):
+                step.approver = scope.operator
+                step.session = self.session
+                if body.action == "reject":
+                    step.finish("已驳回，未发送。", "CANCELLED")
+                    for other in steps.values():
+                        if other.status == "PENDING":
+                            other.finish("已取消", "CANCELLED")
+                    persist(row, Walk(state="CANCELLED", steps=steps))
+                    return self.view(s, scope, row)
+                if (
+                    run.needs_approval
+                    or not step.expires
+                    or step.expires.timestamp() <= time.time()
+                ):
+                    raise Problem(409, "审批已过期，请刷新后重新审批")
+                step.finish("审批通过 · " + scope.operator)
+            elif body.action == "submit" and step.status == "WAITING" and k != "approval":
+                if not body.text.strip() or (
+                    k not in ("draft", "review") and len(body.text) > 1500
+                ):
+                    raise Problem(422, "请填写有效内容。核对和补充信息最多 1500 字。")
+                step.finish(body.text.strip())
+            elif (
+                step.status == "CONSENT"
+                and body.action
+                == ("confirm_read" if k in READS else "send" if k == "feishu" else "confirm_model")
+            ) or (reconcile and k == "feishu" and step.status == "UNKNOWN" and step.message_id):
+                if k in (*READS, "feishu"):
+                    self.check_business(s, scope, row, run, node, reconcile)
+                    if k == "feishu" and not step.simulated:
+                        fingerprint = business.fingerprint(scope, step)
+                        if reconcile:
+                            existing = s.get(Dispatch, fingerprint)
+                            if (
+                                not existing
+                                or existing.run != rid
+                                or existing.message_id != step.message_id
+                            ):
+                                raise Problem(409, "对账记录不匹配")
+                        else:
+                            # A unique reservation also serializes requests across owner scopes.
+                            try:
+                                with s.begin_nested():
+                                    s.add(
+                                        Dispatch(
+                                            fingerprint=fingerprint,
+                                            run=rid,
+                                            state="RESERVED",
+                                            updated=time.time(),
+                                        )
+                                    )
+                                    s.flush()
+                            except IntegrityError:
+                                raise Problem(
+                                    409, "相同通知已有发送记录，请先核对运行历史，禁止重复发送"
+                                ) from None
+                else:
+                    self.route(s, scope, row, graph, node, step, run.item, steps)
+                if k == "feishu" and step.simulated:
+                    step.finish("模拟通知完成，未发送真实消息。")
+                else:
+                    step.status = "RUNNING"
+                    step.claimed = False
+                    step.started = utc(time.time())
+                    step.ended = None
+                    step.output = ""
+                    persist(row, Walk(state="RUNNING", steps=steps))
+                    return self.view(s, scope, row)
+            else:
+                raise Problem(409, "当前步骤不接受此操作")
+            persist(row, progress(graph, run.item, row.mode, steps))
+            return self.view(s, scope, row)
+
+    def generate(self, scope, rid, node_id, revision):
+        # One claim per confirmed revision. Do not hold the DB lock during network I/O.
+        with self.db.transaction() as s:
+            self.directory.lock(s)
+            row = self.find(s, scope, rid)
+            if row.revision != revision or state(row) != "RUNNING":
+                return
+            run = self.view(s, scope, row)
+            graph = run.release.graph
+            step = run.steps[node_id]
+            node = next(n for n in graph.nodes if n.id == node_id)
+            if step.status != "RUNNING" or step.claimed:
+                return
+            tool = node.kind in (*READS, "feishu")
+            recheck = bool(step.message_id)
+            try:
+                self.directory.guard(s, scope)
+                if tool:
+                    self.check_business(s, scope, row, run, node, recheck)
+                    external_id = s.get(Case, run.item.case_id).external_id
+                else:
+                    profile = self.route(s, scope, row, graph, node, step, run.item, run.steps)
+            except Problem as e:
+                result = "UNKNOWN" if recheck else "FAILED"
+                step.finish(e.message, result)
+                if node.kind == "feishu" and not recheck:
+                    s.delete(s.get(Dispatch, business.fingerprint(scope, step)))
+                persist(row, Walk(state=result, steps=run.steps))
+                return
+            step.claimed = True
+            row.steps = run.model_dump(mode="json")["steps"]
+
+        def check_before_send():
+            with self.db.transaction() as s:
+                self.directory.guard(s, scope)
+                current = self.find(s, scope, rid)
+                if current.revision != revision or state(current) != "RUNNING":
+                    raise Problem(409, "运行已失效")
+                self.check_business(s, scope, current, run, node, recheck)
+
+        def remember_message():
+            # Save the remote ID before read-back so a crash can be reconciled without resending.
+            with self.db.transaction() as s:
+                self.directory.lock(s)
+                current = self.find(s, scope, rid)
+                if current.revision != revision or current.state != "RUNNING":
+                    raise Problem(409, "运行状态已变化")
+                record = s.get(Dispatch, business.fingerprint(scope, step))
+                record.message_id = step.message_id
+                record.updated = time.time()
+                record.state = "VERIFYING"
+                current.steps = run.model_dump(mode="json")["steps"]
+
+        try:
+            if tool:
+                mr = next(
+                    (v for v in run.steps.values() if v.mr_state and v.status == "DONE"), None
+                )
+                value = business.execute(
+                    scope,
+                    self.transport,
+                    run.item,
+                    external_id,
+                    node.kind,
+                    step,
+                    check_before_send,
+                    remember_message,
+                    mr,
+                )
+            else:
+                gateway = ModelGateway(provider_config(self.cfg, profile), self.transport)
+                advice = gateway.structured(
+                    profile.provider,
+                    INSTRUCTION
+                    + (
+                        "按给定的分析重点提出核实建议，未指定时侧重风险排查。"
+                        if node.kind == "plan"
+                        else "将建议写成可供协调人跟进的简明留言。"
+                    ),
+                    json.dumps(step.fields, ensure_ascii=False),
+                    Advice,
+                    limit=1000,
+                )
+                value = numbered(advice.steps) + "\n\n待确认\n" + numbered(advice.questions)
+            result = "DONE"
+        except Problem as exc:
+            result = "UNKNOWN" if exc.status == 503 else "FAILED"
+            value = exc.message
+        with self.db.transaction() as s:
+            self.directory.lock(s)
+            row = self.find(s, scope, rid)
+            if row.revision != revision or state(row) != "RUNNING":
+                return
+            if node.kind == "feishu":
+                record = s.get(Dispatch, business.fingerprint(scope, step))
+                if result == "FAILED" and not recheck:
+                    s.delete(record)  # Preflight failed before sending a message.
+                else:
+                    record.state = result
+                    record.message_id = step.message_id
+                    record.updated = time.time()
+            elif self.directory.read(s).revision != row.config:
+                value, result = "配置已改变，未采用本次结果", "FAILED"
+            if result == "DONE" and node.kind == "draft":
+                value = assemble(graph, run.steps, value)
+            step.finish(value, result)
+            walk = (
+                progress(graph, run.item, row.mode, run.steps)
+                if result == "DONE"
+                else Walk(state=result, steps=run.steps)
+            )
+            persist(row, walk)

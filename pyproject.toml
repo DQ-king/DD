@@ -1,0 +1,25 @@
+[project]
+name = "seal-workspace"
+version = "0.9.0"
+requires-python = ">=3.11"
+dependencies = [
+ "fastapi>=0.115,<1",
+ "uvicorn[standard]>=0.34,<1",
+ "sqlalchemy>=2.0.36,<2.1",
+ "psycopg[binary]>=3.2,<4",
+ "alembic>=1.14,<2",
+ "httpx>=0.28,<0.29",
+ "pydantic-settings>=2.7,<3",
+ "tzdata>=2025.1",
+]
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.2",
+    "pytest>=8.3,<10",
+    "ruff>=0.11,<1",
+]
+[tool.pytest.ini_options]
+testpaths=["tests"]
+pythonpath=["."]
+[tool.ruff]
+line-length=100

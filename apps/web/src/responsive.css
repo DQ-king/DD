@@ -1,0 +1,394 @@
+@media (min-width: 901px) {
+  .fold {
+    --side: 76px;
+  }
+  .fold aside {
+    padding: 0 10px;
+  }
+  .fold .brand {
+    padding: 0;
+  }
+  .fold .brand,
+  .fold .project,
+  .fold nav button,
+  .fold .profile {
+    justify-content: center;
+  }
+  .fold aside :is(small, b, span:not(.flag), .profile svg, .project svg) {
+    display: none;
+  }
+  .fold nav {
+    margin-top: 24px;
+  }
+  .fold nav.lower {
+    margin-top: auto;
+  }
+}
+@media (max-width: 1250px) {
+  :root {
+    --side: 198px;
+    --pad: 24px;
+    --gap: 17px;
+  }
+  aside {
+    padding-inline: 12px;
+  }
+  .stats {
+    gap: 12px;
+  }
+  .stat {
+    padding: 15px 16px;
+  }
+  .grid {
+    column-gap: 8px;
+    padding-inline: 17px;
+    grid-template-columns:
+      122px minmax(158px, 3.5fr) minmax(82px, 1.15fr) minmax(58px, 0.82fr)
+      minmax(85px, 1.2fr) 90px 68px;
+  }
+  .key,
+  time {
+    font-size: 12px;
+  }
+  .row {
+    font-size: 13px;
+  }
+  .toolbar,
+  footer {
+    padding-inline: 18px;
+  }
+  .context {
+    left: 108px;
+  }
+  .results:has(.count) .context {
+    left: 144px;
+  }
+  .welcome {
+    padding-left: 30px;
+  }
+  .hero {
+    min-height: 202px;
+  }
+}
+@media (max-width: 1090px) {
+  :root {
+    --pad: 18px;
+    --side: 180px;
+  }
+  .grid {
+    grid-template-columns: 118px minmax(130px, 1fr) 78px 59px 85px 64px;
+  }
+  .grid time,
+  .sort {
+    display: none;
+  }
+  .calendar {
+    display: none;
+  }
+  .hero {
+    min-height: 185px;
+  }
+  .art {
+    right: 3%;
+  }
+  .welcome {
+    padding: 24px 26px;
+  }
+  .welcome .prompt {
+    width: 56%;
+  }
+  h1 {
+    font-size: 26px;
+  }
+  .search {
+    width: 172px;
+  }
+  .stat-label {
+    font-size: 13px;
+  }
+  .stat b {
+    font-size: 27px;
+  }
+  .profile {
+    padding-inline: 5px;
+  }
+  .context {
+    gap: 6px;
+  }
+}
+@media (max-width: 900px) {
+  main {
+    margin: 0;
+  }
+  aside {
+    display: none;
+    --side: 224px;
+  }
+  .reveal aside {
+    display: flex;
+  }
+  .mask {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: #18224138;
+    z-index: 25;
+  }
+  .desktop {
+    display: none;
+  }
+  .brand .mobile,
+  .mobile {
+    display: flex;
+  }
+  .head-wrap {
+    height: 58px;
+  }
+  .body {
+    padding-top: 16px;
+  }
+}
+@media (max-width: 740px) {
+  :root {
+    --gap: 14px;
+    --pad: 15px;
+    --radius: 14px;
+  }
+  .grid.header,
+  .grid time,
+  .grid .owner,
+  .context .link {
+    display: none;
+  }
+  .row,
+  .dense .row {
+    grid-template-columns: auto auto 1fr 30px;
+    grid-template-rows: auto auto;
+    gap: 7px 14px;
+    align-items: center;
+    padding: 14px 16px;
+  }
+  .row .key {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .row .item-title {
+    grid-column: 1/4;
+    grid-row: 2;
+    font-size: 14px;
+  }
+  .row .status {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .row .priority {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .row .issue-actions {
+    flex-direction: column-reverse;
+    gap: 1px;
+    grid-column: 4;
+    grid-row: 1/3;
+    justify-self: end;
+  }
+  .row .issue-actions .star,
+  .row .issue-process {
+    min-height: 24px;
+    height: 24px;
+    font-size: 12px;
+  }
+  .row .badge {
+    min-height: 21px;
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  .dense .row {
+    padding-block: 9px;
+  }
+  .toolbar {
+    min-height: 62px;
+    padding-inline: 16px;
+  }
+  .context {
+    height: 62px;
+  }
+  .stat {
+    padding: 13px;
+  }
+  .stat-label {
+    gap: 6px;
+    font-size: 12px;
+  }
+  .stat-label i {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+  .stat-label svg {
+    width: 16px;
+  }
+  .stat b {
+    font-size: 24px;
+    margin-top: 10px;
+  }
+  .welcome p {
+    font-size: 12px;
+  }
+  .welcome strong {
+    font-size: 14px;
+  }
+  .welcome .prompt {
+    font-size: 13px;
+    gap: 8px;
+    padding-left: 10px;
+    width: 61%;
+  }
+  .hero {
+    min-height: 170px;
+  }
+  .art {
+    width: 34%;
+  }
+  .history {
+    grid-template-columns: 1fr;
+  }
+  .runlist {
+    max-height: 180px;
+  }
+  .log {
+    padding: 0 16px 16px;
+  }
+}
+@media (max-width: 575px) {
+  .stats {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .stat {
+    padding: 12px 14px;
+  }
+  .stat-label {
+    gap: 8px;
+  }
+  .stat b {
+    margin-top: 7px;
+  }
+  .head-left {
+    gap: 9px;
+    font-size: 15px;
+  }
+  .head-right {
+    gap: 9px;
+  }
+  .head-right .btn,
+  .filter {
+    height: 33px;
+    padding: 0 12px;
+  }
+  h1 {
+    font-size: 22px;
+    letter-spacing: -0.5px;
+  }
+  .hero {
+    border-radius: 16px;
+  }
+  .art {
+    inset: 10px 3% 73px auto;
+    width: 38%;
+  }
+  .welcome {
+    padding: 22px 16px 16px;
+  }
+  .welcome p {
+    max-width: 60%;
+    line-height: 1.65;
+    min-height: 42px;
+  }
+  .welcome p .follow {
+    display: block;
+  }
+  .welcome .prompt {
+    margin-top: 18px;
+    width: 100%;
+    height: 44px;
+    border-radius: 12px;
+  }
+  .prompt button {
+    height: 29px;
+    width: 29px;
+    border-radius: 9px;
+  }
+  .toolbar {
+    display: block;
+    padding-block: 15px 9px;
+  }
+  .context {
+    height: 55px;
+    left: 100px;
+  }
+  .results:has(.count) .context {
+    left: 134px;
+  }
+  .context .link {
+    display: flex;
+  }
+  .tools {
+    margin-top: 15px;
+    gap: 9px;
+  }
+  .search {
+    flex: 1;
+    width: 0;
+  }
+  h2 {
+    font-size: 16px;
+  }
+  .title .count {
+    margin: 0;
+  }
+  .log .toolbar {
+    display: flex;
+    padding-top: 8px;
+  }
+  .log .link {
+    font-size: 12px;
+  }
+  .form-title {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .dates input {
+    padding: 6px 4px;
+    font-size: 13px;
+  }
+  .shortcuts {
+    gap: 6px;
+  }
+  .dates {
+    gap: 6px;
+  }
+  .ant-modal .ant-modal-content {
+    padding: 20px 16px;
+  }
+}
+@media (max-width: 375px) {
+  .context .link {
+    display: none;
+  }
+  .row {
+    column-gap: 6px;
+  }
+  .welcome p {
+    max-width: 63%;
+  }
+  .dates input {
+    font-size: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

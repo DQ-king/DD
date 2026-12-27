@@ -1,0 +1,1 @@
+"""Seal isolated acceptance tests."""

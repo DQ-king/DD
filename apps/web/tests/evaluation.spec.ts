@@ -1,0 +1,72 @@
+import { expect, test } from '@playwright/test'
+
+test('本地盲评、逐条核对、移动布局、导出与复用', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await page.goto('/')
+  await button('评测中心').click()
+  await expect(page).toHaveURL(/view=evaluation/)
+  await expect(page.locator('.ev-choice:disabled')).toHaveCount(3)
+  await button('开始评测').click()
+  await expect(page.locator('.ev-insight')).toContainText('未调用外部模型')
+  const models = page.locator('.ev-metrics tbody tr')
+  await expect(models.first()).toContainText('66.7%')
+  await expect(models.last()).toContainText('91.7%')
+  await button('有分歧 3').click()
+  await expect(page.locator('.ev-details tbody tr')).toHaveCount(3)
+  await button('未命中 4').click()
+  await button('已经结项的有哪些？').click()
+  await expect(page.getByText('样本明细')).toBeVisible()
+  await expect(page.locator('.ev-item')).toHaveCount(2)
+  await page.keyboard.press('Escape')
+  const download = page.waitForEvent('download')
+  await button('导出').click()
+  expect((await download).suggestedFilename()).toMatch(/^Seal-FEL2WD-.*\.json$/)
+  await page.reload()
+  await expect(page.locator('.ev-insight')).toBeVisible()
+  for (const width of [800, 610, 390, 320]) {
+    await page.setViewportSize({ width, height: 820 })
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0)
+    if (width < 730)
+      expect(
+        await page
+          .locator('.ev-scroll')
+          .evaluateAll((xs) => xs.every((x) => x.scrollWidth <= x.clientWidth)),
+      ).toBeTruthy()
+  }
+  await button('复用这组样本').click()
+  await button('编辑样本').click()
+  await button('新增问题').click()
+  await page.getByLabel('问题 1', { exact: true }).fill('还有多少个缺陷？')
+  await page.getByLabel('意图 1', { exact: true }).selectOption('bug')
+  await button('完成编辑').click()
+  await expect(page.locator('.ev-examples>div')).toHaveCount(13)
+  await button('评测记录').click()
+  await page.locator('.ev-history').first().click()
+  await expect(page.locator('.ev-details tbody tr')).toHaveCount(12)
+})
+
+test('从评测管理计价，并核对仓库、人员与分工草稿', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await page.goto('/?view=evaluation')
+  await page.locator('.ev-heading h1').waitFor()
+  if (await button('新建评测').count()) await button('新建评测').click()
+  await button('管理模型与计价').click()
+  await expect(page.locator('.center-tabs .chosen')).toHaveText('模型管理')
+  await expect(page.getByText(/评测计价/).first()).toBeVisible()
+  await button('项目管理').click()
+  await expect(page.getByLabel('默认代码仓库', { exact: true })).toHaveValue('project-code/pof/fms')
+  await expect(page.getByLabel('文档仓库')).toHaveValue('project-hub/pof')
+  await button('人员管理').click()
+  await page
+    .getByText(/跨平台身份/)
+    .first()
+    .click()
+  await expect(page.getByLabel('GitLab 用户名').first()).toHaveValue('')
+  await expect(page.getByLabel('飞书 open_id').first()).toHaveValue('')
+  await button('模型路由').click()
+  await page.getByText(/参考分工/).click()
+  await button('加入 5 条草稿').click()
+  await expect(page.getByText(/查看全部自定义规则/)).toContainText('5')
+})

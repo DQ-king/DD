@@ -1,0 +1,21 @@
+.venv/
+.cache/
+node_modules/
+dist/
+__pycache__/
+.ruff_cache/
+.pytest_cache/
+*.pyc
+*.egg-info/
+.env
+.env.*
+!.env.example
+*.db*
+*.tsbuildinfo
+.data/
+test-results/
+playwright-report/
+.DS_Store
+.uv-bootstrap/
+# The prebuilt client lets users run directly from a Git checkout.
+!apps/web/dist/

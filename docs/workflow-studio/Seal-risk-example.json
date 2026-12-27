@@ -1,0 +1,93 @@
+{
+  "schema": "seal.studio.demo/1",
+  "definition": {
+    "template": "issue.follow",
+    "nodes": [
+      {
+        "id": "source",
+        "kind": "source",
+        "name": "读取事项"
+      },
+      {
+        "id": "facts",
+        "kind": "facts",
+        "name": "梳理现状"
+      },
+      {
+        "id": "gaps",
+        "kind": "gaps",
+        "name": "待确认信息"
+      },
+      {
+        "id": "draft",
+        "kind": "draft",
+        "name": "生成跟进草稿",
+        "model": "auto",
+        "format": "follow"
+      },
+      {
+        "id": "review",
+        "kind": "review",
+        "name": "人工确认"
+      },
+      {
+        "id": "firstRisk",
+        "kind": "risk",
+        "name": "风险检查",
+        "when": "high"
+      }
+    ],
+    "edges": [
+      [
+        "source",
+        "facts"
+      ],
+      [
+        "source",
+        "gaps"
+      ],
+      [
+        "facts",
+        "firstRisk"
+      ],
+      [
+        "firstRisk",
+        "draft"
+      ],
+      [
+        "gaps",
+        "draft"
+      ],
+      [
+        "draft",
+        "review"
+      ]
+    ]
+  },
+  "layout": {
+    "source": {
+      "x": 0,
+      "y": 0
+    },
+    "facts": {
+      "x": 254,
+      "y": -95
+    },
+    "gaps": {
+      "x": 254,
+      "y": 95
+    },
+    "firstRisk": {
+      "x": 508,
+      "y": 0
+    },
+    "draft": {
+      "x": 762,
+      "y": 0
+    },
+    "review": {
+      "x": 1016,
+      "y": 0
+    }
+  }
+}

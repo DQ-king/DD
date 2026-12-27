@@ -1,0 +1,391 @@
+"""Exercise the complete published flow against in-process, synthetic upstream APIs."""
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+
+from backend.contracts import Problem
+from backend.database import StudioRun
+from backend.domain import Page
+from backend.graph import Graph, Rehearsal, compile_graph, rehearse
+from backend.ledger import Ledger
+from backend.preferences import Directory
+from backend.settings import Settings
+from backend.sources import JiraCloudSource
+from backend.studio import StartGraph, StepCommand, Studio
+from backend.worker import Worker
+from tests.test_configuration import request
+from tests.test_studio import publish, submit
+
+REPO = "project-code/pof/fms/task_executor"
+CHAT = "oc_demo"
+
+
+@pytest.fixture
+def delivery():
+    return Graph(
+        nodes=[
+            {"id": k, "kind": k, "name": k, **extra}
+            for k, extra in [
+                ("source", {}),
+                ("facts", {}),
+                ("gaps", {}),
+                ("draft", {"format": "follow", "model": "local"}),
+                ("review", {}),
+                ("jira", {}),
+                ("gitlab", {}),
+                ("condition", {"rule": "high"}),
+                ("plan", {"model": "local", "focus": "progress"}),
+                ("approval", {}),
+                ("feishu", {}),
+            ]
+        ],
+        edges=[
+            ("source", "jira"),
+            ("jira", "facts"),
+            ("source", "gaps"),
+            ("source", "gitlab"),
+            ("gitlab", "condition"),
+            ("condition", "plan"),
+            ("plan", "draft"),
+            ("facts", "draft"),
+            ("gaps", "draft"),
+            ("draft", "review"),
+            ("review", "approval"),
+            ("approval", "feishu"),
+        ],
+    )
+
+
+class Remote:
+    def __init__(self):
+        self.issue = {
+            "id": "101",
+            "key": "FEL2WD-1",
+            "fields": {
+                "summary": "不能导出",
+                "project": {"key": "FEL2WD"},
+                "assignee": {"name": "abc", "accountId": "abc"},
+                "issuetype": {"id": "1"},
+                "priority": {"name": "High"},
+                "created": (datetime.now(UTC) - timedelta(hours=2)).isoformat(),
+                "status": {"name": "处理中", "statusCategory": {"key": "indeterminate"}},
+            },
+        }
+        self.mr = {
+            "iid": 42,
+            "sha": "a" * 40,
+            "web_url": f"https://git.invalid/{REPO}/-/merge_requests/42",
+            "title": "[FEL2WD-1] 导出",
+            "state": "opened",
+            "description": "hidden raw response",
+        }
+        self.calls = []
+        self.messages = []
+        self.error = ""
+        self.reply_chat = ""
+
+    def fetch(self, query, cursor, cutoff):
+        return Page([JiraCloudSource(self.cfg).parse(self.issue)], None)
+
+    def handle(self, req):
+        self.calls.append((req.method, req.url.path))
+        if req.url.host == "jira.invalid":
+            assert req.method == "GET" and req.url.path.endswith("/issue/FEL2WD-1")
+            if self.error == "redirect":
+                return httpx.Response(302, headers={"location": "https://else.invalid/"})
+            return httpx.Response(200, json=self.issue)
+        if req.url.host == "git.invalid":
+            assert req.method == "GET" and req.url.path.endswith(REPO + "/merge_requests/42")
+            return httpx.Response(200, json=self.mr)
+        assert req.url.host == "open.feishu.cn"
+        if "tenant_access_token" in req.url.path:
+            return httpx.Response(200, json={"code": 0, "tenant_access_token": "private-response"})
+        assert req.headers["authorization"] == "Bearer private-response"
+        if req.method == "POST":
+            body = json.loads(req.content)
+            assert body["receive_id"] == self.cfg.feishu_chat_id and body["msg_type"] == "text"
+            self.messages.append(body)
+            if self.error == "timeout":
+                raise httpx.ReadTimeout("private-response")
+            return httpx.Response(200, json={"code": 0, "data": {"message_id": "om_example"}})
+        assert req.url.path.endswith("/om_example")
+        return httpx.Response(
+            200,
+            json={
+                "code": 0,
+                "data": {
+                    "items": [
+                        {
+                            "chat_id": self.reply_chat,
+                            "message_id": "om_example",
+                            "msg_type": "text",
+                            "body": {"content": self.messages[-1]["content"]},
+                        }
+                    ]
+                },
+            },
+        )
+
+
+@pytest.fixture
+def live(ledger, delivery):
+    upstream = Remote()
+    cfg = Settings(
+        _env_file=None,
+        operator=ledger.cfg.operator,
+        database_url=ledger.cfg.database_url,
+        mode="jira",
+        access_key="synthetic-demo-only",
+        jira_url="https://jira.invalid",
+        jira_auth_mode="bearer",
+        jira_token="synthetic",
+        allowed_jira_projects=["FEL2WD"],
+        jira_people={"abc": "甲"},
+        jira_kinds={"1": "缺陷"},
+        gitlab_url="https://git.invalid",
+        gitlab_token="synthetic",
+        allowed_gitlab_projects=[REPO],
+        feishu_app_id="demo",
+        feishu_app_secret="synthetic",
+        feishu_send_enabled=True,
+        feishu_chat_name="测试群",
+        feishu_chat_id=CHAT + ledger.cfg.operator,
+        allowed_feishu_chats=[CHAT + ledger.cfg.operator],
+    )
+    upstream.cfg = cfg
+    upstream.reply_chat = cfg.feishu_chat_id
+    book = Ledger(ledger.db, cfg)
+    job = book.command("start", "initial-query", request(cfg))
+    Worker(book, upstream).tick()
+    item = book.items(job.run_id).items[0]
+    st = Studio(Directory(cfg, ledger.db), httpx.MockTransport(upstream.handle))
+    template = publish(st, delivery)
+    body = StartGraph(
+        release=template.release_id, evidence=item.evidence_ref, mode="assist", repo=REPO, iid=42
+    )
+    return st, upstream, body
+
+
+def command(st, run, node, action, **extra):
+    step = run.steps[node]
+    args = {
+        "action": action,
+        "node": node,
+        "revision": run.revision,
+        "recipient": step.recipient,
+        "fields": step.fields,
+    }
+    return st.advance(st.cfg, run.id, StepCommand(**{**args, **extra}))
+
+
+def execute(st, run, node, action="confirm_read"):
+    pending = command(st, run, node, action)
+    assert pending.state == "RUNNING"
+    for _ in range(2):
+        st.generate(st.cfg, run.id, node, pending.revision)
+    return st.read(st.cfg, run.id)
+
+
+def ready(st, body, key="sample"):
+    run = st.start(st.cfg, body, key)
+    run = execute(st, run, "jira")
+    run = execute(st, run, "gitlab")
+    assert "a" * 40 in run.steps["review"].output
+    assert "MR 状态为 opened" in run.steps["plan"].output
+    assert "hidden raw" not in run.model_dump_json()
+    return submit(st, run, "review", "核对计划")
+
+
+def test_read_approve_send_and_deduplicate(live):
+    st, remote, body = live
+    run = ready(st, body)
+    assert len(remote.calls) == 2
+    assert run.steps["approval"].status == "WAITING"
+    with pytest.raises(Problem):
+        submit(st, run, "approval", "批准")
+    with pytest.raises(Problem):
+        command(st, run, "approval", "approve", fields={"正文": "已改写"})
+    with pytest.raises(Problem):
+        command(st, run, "feishu", "send")
+    run = command(st, run, "approval", "approve")
+    assert len(remote.calls) == 2
+    with pytest.raises(Problem):
+        command(st, run, "feishu", "send", recipient="other")
+    with pytest.raises(Problem):
+        command(st, run, "feishu", "confirm_model")
+    run = execute(st, run, "feishu", "send")
+    assert run.state == "SAVED" and run.steps["feishu"].message_id == "om_example"
+    assert "private-response" not in run.model_dump_json()
+    assert [m for m, p in remote.calls] == ["GET", "GET", "GET", "GET", "POST", "POST", "GET"]
+    assert json.loads(remote.messages[0]["content"]) == {"text": "FEL2WD-1\n核对计划"}
+    again = command(st, ready(st, body, "another"), "approval", "approve")
+    with pytest.raises(Problem):
+        command(st, again, "feishu", "send")
+    assert len(remote.messages) == 1
+
+
+@pytest.mark.parametrize("error", ["timeout", "different_chat", "stale"])
+def test_readback_can_only_reconcile(live, error):
+    st, remote, body = live
+    before = command(st, ready(st, body), "approval", "approve")
+    remote.error = error
+    if error == "different_chat":
+        remote.reply_chat = "oc_other"
+    if error == "stale":
+        remote.issue["fields"]["summary"] = "已修改"
+    run = execute(st, before, "feishu", "send")
+    assert run.state == ("FAILED" if error == "stale" else "UNKNOWN")
+    assert "private-response" not in run.model_dump_json()
+    with pytest.raises(Problem):
+        command(st, run, "feishu", "send")
+    if error == "different_chat":
+        remote.reply_chat = st.cfg.feishu_chat_id
+        run = execute(st, run, "feishu", "reconcile")
+        assert run.state == "SAVED"
+    else:
+        with pytest.raises(Problem):
+            command(st, run, "feishu", "reconcile")
+    assert len(remote.messages) == (0 if error == "stale" else 1)
+
+
+def test_approval_expires_is_owner_bound_and_restart_requires_new_approval(live):
+    st, remote, body = live
+    run = ready(st, body)
+    with pytest.raises(Problem):
+        st.read(st.cfg.model_copy(update={"operator": "另一个人"}), run.id)
+    with st.db.transaction() as s:
+        row = s.get(StudioRun, run.id)
+        row.steps = {
+            **row.steps,
+            "approval": {**row.steps["approval"], "expires": "2022-01-01T00:00:00Z"},
+        }
+    with pytest.raises(Problem):
+        command(st, run, "approval", "approve")
+    run = command(st, run, "approval", "renew")
+    run = command(st, run, "approval", "approve")
+    resumed = Studio(st.directory, st.transport)
+    assert resumed.read(st.cfg, run.id).needs_approval
+    with pytest.raises(Problem):
+        command(resumed, run, "feishu", "send")
+    run = command(resumed, run, "feishu", "renew")
+    assert command(resumed, run, "approval", "reject").state == "CANCELLED"
+    assert not remote.messages
+
+
+@pytest.mark.parametrize(
+    "case", ["iid", "url", "sha", "key", "redirect", "identity", "owner", "paused"]
+)
+def test_reject_mismatches(live, case):
+    st, remote, body = live
+    run = st.start(st.cfg, body, "key")
+    assert not remote.calls
+    if case == "iid":
+        remote.mr["iid"] = 41
+    if case == "url":
+        remote.mr["web_url"] = "https://git.invalid/another/repo/-/merge_requests/42"
+    if case == "sha":
+        remote.mr["sha"] = "wrong"
+    if case == "key":
+        remote.mr["title"] = "FEL2WD-12"
+    if case == "redirect":
+        remote.error = "redirect"
+    if case == "identity":
+        remote.issue["id"] = "999"
+    if case == "owner":
+        remote.issue["fields"]["assignee"]["name"] = "nobody"
+    if case == "paused":
+        data = st.directory.read()
+        data.paused_connections = ["gitlab"]
+        st.directory.save(data)
+        with pytest.raises(Problem):
+            command(st, run, "gitlab", "confirm_read")
+        assert not remote.calls
+        return
+    node = "jira" if case in ("owner", "identity", "redirect") else "gitlab"
+    assert execute(st, run, node).state == "FAILED" and len(remote.calls) == 1
+
+
+def test_closed_targets_and_idempotent_start(live):
+    st, remote, body = live
+    with pytest.raises(Problem):
+        st.start(st.cfg, body.model_copy(update={"repo": "x/y"}), "x")
+    st.start(st.cfg, body, "x")
+    with pytest.raises(Problem):
+        st.start(st.cfg, body.model_copy(update={"iid": 43}), "x")
+    for key, value in [
+        ("allowed_gitlab_projects", []),
+        ("allowed_feishu_chats", []),
+        ("feishu_send_enabled", False),
+    ]:
+        with pytest.raises(Problem):
+            st.start(st.cfg.model_copy(update={key: value}), body, "y")
+    assert not remote.calls
+
+
+@pytest.mark.parametrize("case", ["missing_gate", "before_review", "join", "duplicate"])
+def test_compiler_enforces_boundary(delivery, case):
+    if case == "missing_gate":
+        delivery.edges.remove(("review", "approval"))
+        delivery.edges.append(("review", "feishu"))
+    if case == "before_review":
+        delivery.edges.append(("draft", "approval"))
+    if case == "join":
+        delivery.edges.append(("source", "plan"))
+    if case == "duplicate":
+        delivery.nodes.append(delivery.nodes[5].model_copy(update={"id": "second"}))
+    with pytest.raises(Problem):
+        compile_graph(delivery)
+
+
+def test_simulate_conditions_and_refusal(delivery):
+    walk = rehearse(
+        Rehearsal(graph=delivery, sample="normal", answers={"review": "demo", "approval": "reject"})
+    )
+    assert walk.state == "CANCELLED" and walk.steps["plan"].status == "SKIPPED"
+    assert walk.steps["feishu"].status == "CANCELLED"
+    assert rehearse(Rehearsal(graph=delivery, sample="unknown")).state == "FAILED"
+
+
+def test_new_head_after_approval_prevents_send(live):
+    st, remote, body = live
+    before = command(st, ready(st, body), "approval", "approve")
+    remote.mr["sha"] = "c" * 40
+    run = execute(st, before, "feishu", "send")
+    assert (
+        run.state == "FAILED" and "head SHA" in run.steps["feishu"].output and not remote.messages
+    )
+    # A failed preflight must not consume the idempotency key.
+    remote.mr["sha"] = "a" * 40
+    again = command(st, ready(st, body, "fresh"), "approval", "approve")
+    assert execute(st, again, "feishu", "send").state == "SAVED"
+
+
+def test_confirmed_model_sees_only_allowed_context(delivery, ledger, item):
+    from tests.test_flows import external, reply
+
+    sent = []
+
+    def handle(req):
+        sent.append(json.loads(json.loads(req.content)["messages"][-1]["content"]))
+        return reply()
+
+    f, _ = external(ledger, item, handle)
+    st = Studio(f.directory, httpx.MockTransport(handle))
+    next(n for n in delivery.nodes if n.kind == "plan").model = "auto"
+    next(n for n in delivery.nodes if n.kind == "condition").rule = (
+        "done" if item.category == "done" else "open"
+    )
+    t = publish(st, delivery)
+    body = StartGraph(
+        release=t.release_id, evidence=item.evidence_ref, mode="assist", repo=REPO, iid=42
+    )
+    r = st.start(st.cfg, body, "test")
+    assert r.steps["plan"].status == "CONSENT" and not sent
+    run = execute(st, r, "plan", "confirm_model")
+    assert run.steps["review"].status == "WAITING"
+    assert sent == [r.steps["plan"].fields]
+    assert set(sent[0]) == {"类型", "状态分类", "优先级", "目标", "分析重点", "MR 状态"}
+    assert sent[0]["MR 状态"] == "opened" and sent[0]["分析重点"] == "梳理进度"

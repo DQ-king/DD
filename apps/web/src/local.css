@@ -1,0 +1,246 @@
+.local-setup .ant-modal-content {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 20px;
+}
+.local-setup .ant-modal-header {
+  margin: 0;
+}
+.local-setup .ant-modal-close {
+  top: 17px;
+  right: 18px;
+}
+.ls-title,
+.ls-line,
+.ls-footer,
+.ls-footer small,
+.ls-next button,
+.ls-toggle,
+.ls-field label,
+.ls-frame nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ls-title {
+  padding: 18px 25px;
+  font-size: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.ls-frame {
+  display: grid;
+  grid-template-columns: 183px minmax(0, 1fr);
+  height: min(560px, 65vh);
+  color: var(--text);
+}
+.ls-frame nav {
+  overflow: auto;
+  background: #f8f9fc;
+  border-right: 1px solid var(--line);
+  padding: 17px 12px;
+}
+.ls-frame nav small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin: 22px 12px 7px;
+}
+.ls-frame nav button {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  margin: 2px 0;
+  border-radius: 9px;
+  color: #49546a;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.ls-frame nav button.chosen {
+  background: #e9ebff;
+  color: #494cce;
+  font-weight: 600;
+}
+.ls-frame nav button:hover {
+  background: #edf0fa;
+}
+.ls-frame nav button svg:nth-of-type(2) {
+  margin-left: auto;
+  color: #43846e;
+}
+.ls-content {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 25px 32px 35px;
+  overflow-wrap: anywhere;
+}
+.ls-content h2 {
+  font-size: 19px;
+  margin-bottom: 6px;
+}
+.ls-content p,
+.ls-footer small {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #69748b;
+}
+.ls-field {
+  margin: 17px 0 10px;
+}
+.ls-field label,
+.ls-line label {
+  font-size: 13px;
+  color: #414c65;
+}
+.ls-field label {
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+.ls-field small {
+  color: #587a73;
+  font-weight: 400;
+}
+.ls-line {
+  justify-content: space-between;
+  font-size: 12px;
+}
+.ls-content :is(input:not([type='checkbox']), textarea, select) {
+  border: 1px solid #dde2ed;
+  border-radius: 9px;
+  outline: none;
+  font: inherit;
+  font-size: 13px;
+  width: 100%;
+  min-width: 0;
+  background: #fff;
+  padding: 9px 12px;
+  line-height: 1.55;
+  color: var(--text);
+}
+.ls-content input[type='checkbox'] {
+  vertical-align: middle;
+  accent-color: var(--brand);
+}
+.ls-content textarea {
+  resize: vertical;
+  min-height: 66px;
+}
+.ls-content :is(input, textarea, select):disabled {
+  background: #f7f8fb;
+  color: #7f889e;
+}
+.ls-content :is(input, textarea, select):focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px #5653e910;
+}
+.ls-toggle {
+  justify-content: space-between;
+  background: #f7f8fc;
+  border-radius: 11px;
+  padding: 13px 16px;
+  margin: 17px 0;
+}
+.ls-toggle strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.ls-toggle .ant-switch {
+  flex: none;
+}
+.ls-toggle p {
+  margin-top: 3px;
+}
+.ls-action,
+.ls-next button,
+.model-choice {
+  font-size: 12.5px;
+  color: var(--brand);
+  flex: none;
+}
+.model-choice {
+  padding: 2px 6px;
+  overflow-wrap: anywhere;
+}
+.ls-next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 15px 24px;
+  margin-top: 22px;
+}
+.ls-next button:hover,
+.model-choice:hover,
+.ls-action:hover {
+  text-decoration: underline;
+}
+.ls-footer {
+  border-top: 1px solid var(--line);
+  padding: 15px 24px;
+}
+.ls-footer small {
+  margin-right: auto;
+  gap: 6px;
+}
+.ls-footer svg {
+  flex-shrink: 0;
+}
+.ls-warning,
+.ls-content p.ls-warning {
+  color: #a54b2e;
+  background: #fff5f1;
+  font-size: 13px;
+  padding: 11px 24px;
+}
+.local-edit {
+  margin: 12px 0;
+}
+@media (max-width: 660px) {
+  .ls-frame {
+    display: flex;
+    flex-direction: column;
+    height: min(65vh, 600px);
+  }
+  .ls-frame nav {
+    display: flex;
+    flex-direction: row;
+    gap: 4px;
+    padding: 6px 11px;
+    flex-shrink: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .ls-frame nav > div {
+    flex: none;
+  }
+  .ls-frame nav small,
+  .ls-frame nav svg {
+    display: none;
+  }
+  .ls-frame nav button {
+    padding: 0 10px;
+    height: 34px;
+  }
+  .ls-title {
+    padding: 14px 18px;
+  }
+  .ls-content {
+    min-height: 0;
+    flex: 1;
+    padding: 16px 18px 24px;
+  }
+  .ls-footer {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding: 12px 18px;
+  }
+  .ls-footer small {
+    width: 100%;
+    font-size: 11.5px;
+  }
+  .ls-line {
+    flex-wrap: wrap;
+  }
+  .ls-line input {
+    flex: 1;
+  }
+}
