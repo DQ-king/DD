@@ -642,3 +642,16 @@
     width: 53px;
   }
 }
+.wf-custom {
+  margin-top: 16px;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.wf-custom .link {
+  font-size: 13px;
+}
+.wf-custom small {
+  color: #697794;
+  line-height: 1.65;
+}

@@ -8,7 +8,7 @@ from urllib.parse import quote
 import httpx
 
 from .connections import APP_URL, host
-from .contracts import Fact, Problem
+from .contracts import Problem
 from .sources import JiraCloudSource
 
 MESSAGES = "https://open.feishu.cn/open-apis/im/v1/messages"
@@ -93,7 +93,11 @@ def data(response):
     return value
 
 
-def verify_jira(client, scope, item, external_id):
+class JiraChanged(Problem):
+    """Approval cannot be carried across a real business change."""
+
+
+def read_jira(client, scope, item, external_id):
     dc = scope.jira_auth_mode == "bearer"
     token = scope.jira_token.get_secret_value()
     endpoint = "/rest/api/2/issue/" if dc else "/rest/api/3/issue/"
@@ -105,13 +109,43 @@ def verify_jira(client, scope, item, external_id):
             auth=None if dc else (scope.jira_account, token),
         )
     )
-    fresh = JiraCloudSource(scope).parse(result)
+    fields = result["fields"]
     if (
-        fresh.remote_id != external_id
-        or fresh.project != scope.project
-        or fresh.fact != Fact.model_validate(item.model_dump())
+        str(result["id"]) != external_id
+        or result["key"] != item.key
+        or fields["project"]["key"] != scope.project
     ):
-        raise Problem(409, "Jira 与所选快照不一致，请重新采集后再处理")
+        raise Problem(409, "Jira 实际编号、项目或内部 ID 不匹配，请核对原单。")
+    account = (fields.get("assignee") or {}).get("name" if dc else "accountId")
+    if account not in scope.people:
+        raise Problem(409, "负责人已变更或未分配，请先核对项目成员范围。")
+    if not scope._any_jira_type and str(fields["issuetype"]["id"]) not in scope.kinds:
+        raise Problem(409, "当前事项类型已超出查询范围。")
+    return JiraCloudSource(scope).parse({**result, "id": str(result["id"])})
+
+
+def verify_jira(client, scope, item, external_id):
+    fresh = read_jira(client, scope, item, external_id).fact
+    # Same immutable issue ID. Search and detail can differ in timestamp precision,
+    # URL spelling and whitespace. Compare the inputs that drive the actual workflow.
+    labels = {
+        "title": "标题",
+        "assignee": "负责人",
+        "status": "状态",
+        "category": "状态",
+        "priority": "优先级",
+        "rank": "优先级",
+        "type": "类型",
+    }
+    changed = dict.fromkeys(
+        label
+        for key, label in labels.items()
+        if getattr(fresh, key).strip() != getattr(item, key).strip()
+    )
+    if changed:
+        raise JiraChanged(
+            409, f"{item.key} 的{'、'.join(changed)}已变化。请刷新此事项，用新快照重新运行。"
+        )
     return f"已核验 {item.key} · {item.status} · {item.priority}优先级，现场信息与快照一致。"
 
 
@@ -128,11 +162,15 @@ def verify_mr(client, scope, item, step):
     ):
         raise Problem(409, "无法确认仓库、MR 编号、状态或 head SHA")
     reference = rf"(?<![a-zA-Z0-9_-]){re.escape(item.key)}(?![a-zA-Z0-9_-])"
-    if not re.search(reference, mr["title"] + "\n" + (mr.get("description") or "")):
+    cited = re.search(
+        reference, (mr.get("title") or "") + "\n" + (mr.get("description") or ""), re.IGNORECASE
+    )
+    if not cited and not step.manual_mr:
         raise Problem(409, "MR 标题或描述未明确提及当前事项编号，无法核实关联")
     step.mr_state = mr["state"]
     step.head_sha = mr["sha"]
-    return f"{step.repo} !{step.iid} · {step.mr_state} · head {mr['sha']}"
+    provenance = "手动指定" if step.manual_mr else "文本匹配"
+    return f"{provenance} · {step.repo} !{step.iid} · {step.mr_state} · head {mr['sha']}"
 
 
 def feishu(response):

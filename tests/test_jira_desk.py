@@ -725,3 +725,41 @@ def test_managed_writes_still_require_matching_account_and_shared_members(ledger
         with pytest.raises(Problem) as exc:
             api.actor()
         assert exc.value.status == 403
+
+
+def test_reporter_expands_fms_without_polluting_origin_projects(desk):
+    c, site, _ = desk
+    assert c.get("/api/v1/capabilities").json()["fix_reporter"] == "qiang.deng"
+    for i in range(1, 7):
+        key = f"FMS-{i}"
+        site.items[key] = issue(key, "example" if i in (1, 2) else "other", 120 if i == 6 else 0)
+        fields = site.items[key]["fields"]
+        fields.update(
+            issuetype=site.types[1], reporter={"name": "someone" if i in (1, 5) else "qiang.deng"}
+        )
+        if i in (1, 2, 3, 5):
+            fields["issuelinks"] = [link(SRC if i != 3 else "TEST-2")]
+        if i == 4:
+            fields["assignee"] = None
+            fields.pop("issuelinks", None)
+
+    def fetch(project="*", match="combined", days=90):
+        resp = c.get(
+            "/api/v1/jira/fixes", params={"project": project, "match": match, "days": days}
+        )
+        assert resp.status_code == 200, resp.text
+        return {r["key"]: r for r in resp.json()["items"]}
+
+    combined = fetch()
+    assert set(combined) == {"FMS-1", "FMS-2", "FMS-3", "FMS-4"}
+    assert combined["FMS-4"]["assignee"] == "未分配" and not combined["FMS-4"]["origins"]
+    assert combined["FMS-3"]["origins"] == ["TEST-2"]
+    assert combined["FMS-2"]["reporter"] == "qiang.deng"
+    assert 'OR reporter = "qiang.deng"' in site.queries[-1]
+    assert set(fetch("TEST")) == {"FMS-3"}
+    assert set(fetch("FEL2WD")) == {"FMS-1", "FMS-2"}
+    assert set(fetch(match="reported", days=0)) == {"FMS-2", "FMS-3", "FMS-4", "FMS-6"}
+    assert "assignee" not in site.queries[-1]
+    assert set(fetch(match="linked")) == {"FMS-1", "FMS-2"}
+    assert "reporter" not in site.queries[-1]
+    assert not site.writes

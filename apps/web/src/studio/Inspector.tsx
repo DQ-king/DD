@@ -24,6 +24,7 @@ import {
   prepare,
   tail,
   core,
+  fixed,
   fmt,
   isDraft,
   kinds,
@@ -108,6 +109,7 @@ export function Fields({
   update,
   insert,
   remove,
+  replace,
 }: {
   graph: Graph
   engines: S['FlowChoice'][]
@@ -117,6 +119,7 @@ export function Fields({
   update: (n: Step) => void
   insert: (k: Kind, i: number) => void
   remove: () => void
+  replace: (k: Kind) => void
 }) {
   const node = (id: string) => g.nodes.find((n) => n.id === id)!
   const dep = (id: string) => (
@@ -180,6 +183,25 @@ export function Fields({
             onChange={(e) => update({ ...n, name: e.target.value })}
           />
         </label>
+        {([...prepare, 'facts', 'gaps'] as Kind[]).includes(k) && (
+          <label>
+            节点类型
+            <select value={k} onChange={(e) => replace(e.target.value as Kind)}>
+              {([...prepare, 'facts', 'gaps'] as Kind[])
+                .filter(
+                  (t) =>
+                    t === k ||
+                    !['facts', 'gaps', 'jira', 'gitlab'].includes(t) ||
+                    !g.nodes.some((x) => x.kind === t),
+                )
+                .map((t) => (
+                  <option key={t} value={t}>
+                    {kinds[t][0]}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
         {n.model && (
           <>
             <label>
@@ -244,15 +266,12 @@ export function Fields({
           </>
         )}
         {k === 'jira' && (
-          <p>
-            按本次事项编号查询
-            Jira，核对项目、身份、负责人、状态与快照。数据不一致时停止，需重新采集。
-          </p>
+          <p>核对 Jira 身份与业务字段。若有变化，可在运行详情刷新单条快照后重新发起。</p>
         )}
         {k === 'gitlab' && (
           <p>
-            启动时选择代码仓和 MR 编号。只读核实事项引用、MR 状态和 head
-            SHA，不读取代码。模型只可使用状态。
+            启动时指定代码仓和 MR 编号。个人版接受手动关联。只读核实仓库、状态和 head
+            SHA，模型只可使用状态。
           </p>
         )}
         {k === 'approval' && (
@@ -337,9 +356,9 @@ export function Fields({
         )}
       </div>
       <div className="st-actions">
-        {core.includes(k) ? (
+        {fixed.includes(k) ? (
           <small>
-            <LockKeyhole size={13} /> 当前模板保留此步骤
+            <LockKeyhole size={13} /> {k === 'source' ? '事项入口，可重命名' : '定稿确认，可重命名'}
           </small>
         ) : (
           <button className="btn st-red" onClick={remove}>
@@ -461,7 +480,9 @@ export function RunPanel({
             ))}
             {n.kind === 'jira'
               ? '实时核对快照，不修改工单。'
-              : '读取 MR 元数据核对事项引用，不获取代码。'}
+              : s.manual_mr
+                ? '使用你指定的关联，核验状态和提交版本。'
+                : '读取 MR 元数据核对事项引用，不获取代码。'}
           </div>
         )}
         {n.model && s.recipient && !!s.fields && Object.keys(s.fields).length > 0 && (

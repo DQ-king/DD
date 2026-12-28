@@ -5,7 +5,7 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import anyio
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, Request
@@ -37,7 +37,7 @@ from .flows import Flow, FlowHead, FlowOptions, FlowStart, FlowTransition, Workf
 from .graph import Rehearsal, Walk, rehearse
 from .inbox import Inbox, read_inbox
 from .jira_changes import Action, JiraApproval, JiraApprovals, JiraEdit, JiraPreview, JiraResult
-from .jira_desk import JiraChoices, JiraDetail, fix_allowed, open_desk
+from .jira_desk import JiraChoices, JiraDetail, fix_allowed, fix_reporter, open_desk
 from .ledger import Ledger
 from .local import LocalConfig, register_local
 from .preferences import Catalog, Directory, DirectoryView, Service, board_allowed, scoped
@@ -46,9 +46,11 @@ from .roster import RefreshRoster, Roster
 from .routing import Decision, Simulation, decide, routed_answer, task_for, unavailable
 from .settings import Settings
 from .studio import (
+    BatchStart,
     Instance,
     Release,
     Revision,
+    RunHead,
     SaveDraft,
     StartGraph,
     StepCommand,
@@ -111,7 +113,7 @@ def create_app(
             thread.join(timeout=3)
         db.engine.dispose()
 
-    app = FastAPI(title="Seal", version="0.13.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Seal", version="0.14.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.ledger = ledger
     app.state.pilot_scope = (
         scoped(cfg, directory.read().project(cfg.project)).namespace if pilot else None
@@ -225,6 +227,14 @@ def create_app(
     def save_draft(ledger: Context, body: SaveDraft) -> Template:
         return studio.save(ledger.cfg, body)
 
+    @app.post("/api/v1/studio/templates/{tid}/delete")
+    def delete_template(ledger: Context, tid: str, body: Revision) -> dict[str, str]:
+        return studio.remove(ledger.cfg, tid, body.revision)
+
+    @app.post("/api/v1/studio/batches", status_code=201)
+    def start_batch(ledger: Context, body: BatchStart, key: Key) -> list[RunHead]:
+        return studio.batch_start(ledger.cfg, body, key)
+
     @app.post("/api/v1/studio/templates/{tid}/publish")
     def publish(ledger: Context, tid: str, body: Revision) -> Template:
         return studio.publish(ledger.cfg, tid, body.revision)
@@ -236,6 +246,10 @@ def create_app(
     @app.post("/api/v1/studio/simulate")
     def simulate_studio(ledger: Context, body: Rehearsal) -> Walk:
         return rehearse(body)
+
+    @app.post("/api/v1/studio/evidence/{evidence}/refresh")
+    def refresh_evidence(ledger: Context, evidence: str) -> Item:
+        return studio.refresh_jira(ledger.cfg, evidence)
 
     @app.post("/api/v1/studio/runs", status_code=201)
     def start_graph(ledger: Context, body: StartGraph, key: Key) -> Instance:
@@ -282,6 +296,7 @@ def create_app(
     @app.get("/api/v1/jira/fixes")
     def fix_board(
         project: str = "FEL2WD",
+        match: Literal["combined", "linked", "reported"] = "combined",
         days: Annotated[int | None, Param(ge=0, le=365)] = None,
         start: Annotated[date | None, Param(alias="from")] = None,
         through: date | None = None,
@@ -292,7 +307,7 @@ def create_app(
                 (p.key for p in directory.read().projects if board_allowed(cfg, p.key)), cfg.project
             )
         with open_desk(directory, selected) as desk:
-            return desk.fixes(days, start, through, all_projects=project == "*")
+            return desk.fixes(days, start, through, all_projects=project == "*", match=match)
 
     @app.get("/api/v1/jira/issues/{key}")
     def jira_detail(project: str, key: str) -> JiraDetail:
@@ -366,6 +381,7 @@ def create_app(
         return Capability(
             jira_home=cfg.jira_home,
             fix_board=fix_allowed(cfg, data),
+            fix_reporter=fix_reporter(settings),
             local_config=local is not None,
             setup_required=local is not None and not cfg.access_key,
             local_notice=local.notice if local else "",

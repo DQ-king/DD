@@ -142,6 +142,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/studio/templates/{tid}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Template */
+        post: operations["delete_template_api_v1_studio_templates__tid__delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/studio/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Batch */
+        post: operations["start_batch_api_v1_studio_batches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/studio/templates/{tid}/publish": {
         parameters: {
             query?: never;
@@ -187,6 +221,23 @@ export interface paths {
         put?: never;
         /** Simulate Studio */
         post: operations["simulate_studio_api_v1_studio_simulate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/studio/evidence/{evidence}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Evidence */
+        post: operations["refresh_evidence_api_v1_studio_evidence__evidence__refresh_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -745,6 +796,30 @@ export interface components {
             /** Complete */
             complete: boolean;
         };
+        /** BatchStart */
+        BatchStart: {
+            /** Release */
+            release: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "manual" | "assist";
+            /** Items */
+            items: components["schemas"]["BatchTarget"][];
+        };
+        /** BatchTarget */
+        BatchTarget: {
+            /**
+             * Repo
+             * @default
+             */
+            repo: string;
+            /** Iid */
+            iid?: number | null;
+            /** Evidence */
+            evidence: string;
+        };
         /** Capability */
         Capability: {
             /**
@@ -757,6 +832,11 @@ export interface components {
              * @default false
              */
             fix_board: boolean;
+            /**
+             * Fix Reporter
+             * @default
+             */
+            fix_reporter: string;
             /**
              * Local Config
              * @default false
@@ -1781,6 +1861,11 @@ export interface components {
             url: string | null;
             /** Account */
             account: string;
+            /**
+             * Reporter
+             * @default
+             */
+            reporter: string;
             /** Versions */
             versions?: string[];
             /** Origins */
@@ -1896,6 +1981,8 @@ export interface components {
         };
         /** RunHead */
         RunHead: {
+            /** Batch */
+            batch?: string | null;
             /** Id */
             id: string;
             /** Release */
@@ -2036,6 +2123,16 @@ export interface components {
              * @default
              */
             head_sha: string;
+            /**
+             * Manual Mr
+             * @default false
+             */
+            manual_mr: boolean;
+            /**
+             * Refreshable
+             * @default false
+             */
+            refreshable: boolean;
             /** Mr State */
             mr_state?: ("opened" | "merged" | "closed" | "locked") | null;
             /** Expires */
@@ -2094,10 +2191,10 @@ export interface components {
             repo: string;
             /** Iid */
             iid?: number | null;
-            /** Release */
-            release: string;
             /** Evidence */
             evidence: string;
+            /** Release */
+            release: string;
             /**
              * Mode
              * @enum {string}
@@ -2138,6 +2235,10 @@ export interface components {
             destination: string;
             /** Notification Blocked */
             notification_blocked: string;
+            /** Jira Blocked */
+            jira_blocked: string;
+            /** Gitlab Blocked */
+            gitlab_blocked: string;
             /** Templates */
             templates: components["schemas"]["Template"][];
             /** Engines */
@@ -2658,6 +2759,82 @@ export interface operations {
             };
         };
     };
+    delete_template_api_v1_studio_templates__tid__delete_post: {
+        parameters: {
+            query?: {
+                project?: string;
+            };
+            header?: never;
+            path: {
+                tid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Revision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_batch_api_v1_studio_batches_post: {
+        parameters: {
+            query?: {
+                project?: string;
+            };
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunHead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     publish_api_v1_studio_templates__tid__publish_post: {
         parameters: {
             query?: {
@@ -2750,6 +2927,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Walk"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_evidence_api_v1_studio_evidence__evidence__refresh_post: {
+        parameters: {
+            query?: {
+                project?: string;
+            };
+            header?: never;
+            path: {
+                evidence: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Item"];
                 };
             };
             /** @description Validation Error */
@@ -3044,6 +3254,7 @@ export interface operations {
         parameters: {
             query?: {
                 project?: string;
+                match?: "combined" | "linked" | "reported";
                 days?: number | null;
                 from?: string | null;
                 through?: string | null;

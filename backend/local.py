@@ -81,6 +81,7 @@ class LocalSettings(Settings):
     # catalog identity, but let Jira and GitLab authorize requests themselves.
     personal: ClassVar[bool] = True
     port: int = Field(3000, ge=1, le=65535)
+    fix_reporter: str = Field("qiang.deng", pattern=r"^[a-zA-Z0-9@._-]{0,150}$")
     jira_board: bool = False
     pof_team: bool = False
     pof_verify: bool = False

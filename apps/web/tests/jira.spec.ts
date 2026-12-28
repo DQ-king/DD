@@ -51,16 +51,33 @@ test('工作台从原单查看描述，创建 Fix 前预览，按版本独立统
   let work = ''
   const repo = 'project-code/pof/fms'
   await page.route('**/api/v1/capabilities*', (r) =>
-    r.fulfill({ json: { ...cfg, fix_board: true, jira_home: true, source: 'jira' } }),
+    r.fulfill({
+      json: {
+        ...cfg,
+        fix_board: true,
+        fix_reporter: 'qiang.deng',
+        jira_home: true,
+        source: 'jira',
+      },
+    }),
   )
   await page.route('**/api/v1/recent/*', (r) => r.fulfill({ json: { ...range, items: [item] } }))
   await page.route('**/api/v1/jira/**', (r) => {
     const url = new URL(r.request().url())
     expect(url.searchParams.get('project')).toBe(url.pathname.endsWith('/fixes') ? '*' : 'FEL2WD')
-    if (url.pathname.endsWith('/fixes'))
+    if (url.pathname.endsWith('/fixes')) {
+      if (url.searchParams.get('match') === 'reported')
+        return r.fulfill({
+          json: {
+            ...range,
+            project: '*',
+            items: [{ ...fixItem, key: 'FMS-4', reporter: 'qiang.deng', origins: [] }],
+          },
+        })
       return r.fulfill({
         json: { ...range, items: [fixItem, { ...fixItem, key: 'FMS-3', versions: [] }] },
       })
+    }
     if (url.pathname.endsWith(key)) return r.fulfill({ json: details })
     if (url.pathname.endsWith(fix))
       return r.fulfill({
@@ -136,6 +153,11 @@ test('工作台从原单查看描述，创建 Fix 前预览，按版本独立统
   await expect(button('建 GitLab 工作项')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await button('FMS Fix').click()
+  await expect(rows).toHaveCount(2)
+  await page.getByLabel('Fix 来源').selectOption('reported')
+  await expect(rows).toContainText('FMS-4')
+  await expect(rows).toContainText('FMS · 未关联现场')
+  await page.getByLabel('Fix 来源').selectOption('combined')
   await expect(rows).toHaveCount(2)
   await page.getByLabel('筛选 Fix Version').selectOption('=POF 3.2')
   await expect(page.locator('.stat.all b')).toHaveText('1')

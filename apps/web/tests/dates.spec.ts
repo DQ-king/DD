@@ -12,6 +12,7 @@ test('工作台可以更改、恢复日期，并保持创建与更新时间独�
         projects,
         jira_home: true,
         fix_board: true,
+        fix_reporter: 'qiang.deng',
         today: '2026-12-28',
         source: 'jira',
       },
@@ -83,20 +84,27 @@ test('工作台可以更改、恢复日期，并保持创建与更新时间独�
   await button('应用日期').click()
   await expect
     .poll(() => calls.at(-1))
-    .toBe('fixes?from=2026-11-29&through=2026-12-28&project=FEL2WD')
+    .toBe('fixes?from=2026-11-29&through=2026-12-28&match=combined&project=FEL2WD')
   await page.reload()
   await expect(updated).toContainText('2026-11-29')
+  await page.getByLabel('Fix 来源').selectOption('reported')
+  await expect
+    .poll(() => calls.at(-1))
+    .toBe('fixes?from=2026-11-29&through=2026-12-28&match=reported&project=FEL2WD')
   await updated.click()
   await button('全部时间').click()
-  await expect.poll(() => calls.at(-1)).toBe('fixes?days=0&project=FEL2WD')
+  await expect.poll(() => calls.at(-1)).toBe('fixes?days=0&match=reported&project=FEL2WD')
   const beforeReload = calls.length
   await page.reload()
   await expect(updated).toContainText('全部时间')
-  await expect.poll(() => calls.slice(beforeReload)).toEqual(['fixes?days=0&project=FEL2WD'])
+  await expect(page.getByLabel('Fix 来源')).toHaveValue('reported')
+  await expect
+    .poll(() => calls.slice(beforeReload))
+    .toEqual(['fixes?days=0&match=reported&project=FEL2WD'])
   await updated.click()
   await button('近 90 天').click()
   await button('应用日期').click()
-  await expect.poll(() => calls.at(-1)).toBe('fixes?days=90&project=FEL2WD')
+  await expect.poll(() => calls.at(-1)).toBe('fixes?days=90&match=reported&project=FEL2WD')
   await expect(page).not.toHaveURL(/fixDays|fixFrom/)
   await button('近期 Jira').click()
   await expect(dates).toContainText('02-08')

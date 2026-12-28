@@ -26,6 +26,7 @@ import {
   arrange,
   available,
   core,
+  fixed,
   createNode,
   download,
   encodeGraph,
@@ -58,7 +59,9 @@ export default function Editor({ template, start, engines, tz, close, saved, lau
   const [t, record] = useState(template),
     [doc, set] = useState(start),
     [original, baseline] = useState(template ? JSON.stringify(start) : '')
-  const [sel, choose] = useState<Selection>(initial),
+  const [sel, choose] = useState<Selection>(
+      start.graph.nodes.some((n) => n.kind === 'draft') ? { id: 'draft' } : initial,
+    ),
     [frame, fit] = useState(0),
     [pending, pick] = useState<Kind>(),
     [panel, open] = useState<'tools' | 'config'>()
@@ -120,10 +123,19 @@ export default function Editor({ template, start, engines, tz, close, saved, lau
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
+        busy ||
+        test ||
         publish ||
         versions
       )
         return
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !e.defaultPrevented) {
+        e.preventDefault()
+        remove()
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault()
         travel(e.shiftKey)
@@ -204,19 +216,44 @@ export default function Editor({ template, start, engines, tz, close, saved, lau
         g.nodes.some((n) => n.kind === 'feishu')
       )
         return explain('请先移除飞书通知，再移除审批')
-      if (core.includes(g.nodes.find((n) => n.id === id)!.kind)) return
-      const a = g.edges.filter((e) => e[1] === id),
-        b = g.edges.filter((e) => e[0] === id)
+      const kind = g.nodes.find((n) => n.id === id)!.kind
+      if (fixed.includes(kind)) return explain('事项入口与人工确认是运行起点和定稿步骤，可以改名。')
+      if (kind === 'draft' && g.nodes.some((n) => n.kind === 'edit'))
+        return explain('请先删除润色节点，再删除草稿。')
+      const parents = g.edges.filter((e) => e[1] === id).map((e) => e[0])
+      const children = g.edges.filter((e) => e[0] === id).map((e) => e[1])
       const edges = g.edges.filter((e) => !e.includes(id))
-      if (
-        a.length === 1 &&
-        b.length === 1 &&
-        !edges.some((e) => e[0] === a[0][0] && e[1] === b[0][1])
-      )
-        edges.push([a[0][0], b[0][1]])
+      for (const a of parents)
+        for (const b of children) {
+          if (!edges.some((e) => e[0] === a && e[1] === b)) edges.push([a, b])
+        }
       changeGraph({ nodes: g.nodes.filter((n) => n.id !== id), edges })
     }
     open(undefined)
+  }
+  function replace(k: Kind) {
+    if (!('id' in sel)) return
+    const id = core.includes(k) ? k : 's' + crypto.randomUUID().slice(0, 12)
+    const nodes = g.nodes.map((n) => (n.id === sel.id ? createNode(k, id) : n))
+    const edges: Graph['edges'] = g.edges.map(([a, b]) => [
+      a === sel.id ? id : a,
+      b === sel.id ? id : b,
+    ])
+    changeGraph({ nodes, edges }, { id })
+  }
+  function restore(k: Kind) {
+    if (g.nodes.length >= 15) return explain('每张流程图最多 15 个步骤')
+    const nodes = [...g.nodes, createNode(k, k)]
+    const edges = g.edges.slice()
+    if (k === 'draft') {
+      for (let i = 0; i < edges.length; i++)
+        if (edges[i][1] === 'review') edges[i] = [edges[i][0], 'draft']
+      edges.push(['draft', 'review'])
+    } else {
+      edges.push(['source', k], [k, nodes.some((n) => n.id === 'draft') ? 'draft' : 'review'])
+    }
+    changeGraph({ nodes, edges }, { id: k })
+    open('config')
   }
   function chooseKind(k: Kind) {
     if (tail.includes(k)) edit.insert(k, -1)
@@ -279,7 +316,7 @@ export default function Editor({ template, start, engines, tz, close, saved, lau
       })
   }
   const publishable = !!doc.name.trim() && !err && !busy && (dirty || t?.changed)
-  const selected = 'id' in sel ? sel.id : 'draft'
+  const selected = 'id' in sel ? sel.id : 'review'
   const spare = () => open(undefined)
   return (
     <div className="st-full">
@@ -401,6 +438,7 @@ export default function Editor({ template, start, engines, tz, close, saved, lau
             </button>
           ))}
       </div>
+      {!!err && !notice && !test && <div className="st-warn">{err}</div>}
       {notice && (
         <div role="alert" className="st-warn">
           {notice}
@@ -431,6 +469,13 @@ export default function Editor({ template, start, engines, tz, close, saved, lau
               </button>
             </div>
             <div className="st-scroll">
+              {core
+                .filter((k) => !g.nodes.some((n) => n.kind === k))
+                .map((k) => (
+                  <button key={k} className="btn" onClick={() => restore(k)}>
+                    添加{kinds[k][0]}
+                  </button>
+                ))}
               {[
                 ['数据查询', ['jira', 'gitlab']],
                 ['规则与检查', ['condition', 'risk', 'check']],
@@ -515,6 +560,7 @@ export default function Editor({ template, start, engines, tz, close, saved, lau
               }
               insert={edit.insert}
               remove={remove}
+              replace={replace}
             />
           )}
         </div>

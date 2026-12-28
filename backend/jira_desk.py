@@ -47,9 +47,16 @@ def is_fix(name):
     }
 
 
+def fix_reporter(cfg):
+    if cfg.personal and cfg.jira_auth_mode == "bearer":
+        return cfg.fix_reporter
+    return ""
+
+
 def fix_allowed(cfg, data):
-    return board_allowed(cfg, FIX) and any(
-        p.key != FIX and board_allowed(cfg, p.key) for p in data.projects
+    return board_allowed(cfg, FIX) and (
+        bool(fix_reporter(cfg.board_config()))
+        or any(p.key != FIX and board_allowed(cfg, p.key) for p in data.projects)
     )
 
 
@@ -396,7 +403,7 @@ class Desk:
             return JiraChoices(transitions=valid, status_names=names, gates=gates)
         raise Problem(422, "操作与事项不匹配。")
 
-    def fixes(self, days=None, start=None, through=None, *, all_projects=False):
+    def fixes(self, days=None, start=None, through=None, *, all_projects=False, match="combined"):
         if not self.can_fix:
             raise Problem(403, "当前部署未接入 FMS。")
         data, base = self.data, self.directory.cfg
@@ -411,9 +418,13 @@ class Desk:
         if FIX in self.projects:
             fms = scoped(base, data.project(FIX)).people
             selected = {a: name for a, name in selected.items() if a in fms}
-        if not selected:
-            raise Problem(403, "请核对来源项目和 FMS 的已选成员。")
         cfg = self.cfg
+        reporter = fix_reporter(cfg) if match != "linked" else ""
+        if match == "reported" and not reporter:
+            raise Problem(422, "当前连接未配置 FMS 报告人。")
+        if not selected and not reporter:
+            raise Problem(403, "请核对来源项目和 FMS 的已选成员。")
+        names = dict(selected) if match != "reported" else {}
         now = datetime.now(cfg.tz)
         if days is not None and (start or through):
             raise Problem(422, "更新时间只能选一种范围。")
@@ -425,6 +436,13 @@ class Desk:
             if cfg._team:
                 group = f'({group} OR assignee = "{cfg.jira_account}")'
             owner = group if len(people) > 4000 else owner + " AND " + group
+        if reporter:
+            by_reporter = f'reporter = "{reporter}"'
+            owner = (
+                by_reporter
+                if not selected or match == "reported"
+                else f"(({owner}) OR {by_reporter})"
+            )
         types = {numeric(t["id"]) for t in self.fix_types()}
         if not types:
             raise Problem(409, "FMS 未找到 Task 或历史 Bugfix 类型。")
@@ -439,7 +457,7 @@ class Desk:
             )
         )
         params = {
-            "fields": FIELDS,
+            "fields": FIELDS + (",reporter" if reporter else ""),
             "maxResults": cfg.page_size,
             "jql": f'project = "FMS" AND issuetype in ({kind_ids}) AND {owner}{since} ORDER BY id DESC',
         }
@@ -454,32 +472,42 @@ class Desk:
                 or not is_fix(f["issuetype"]["name"])
             ):
                 raise ValueError
-            who = (f["assignee"] or {}).get(self.identity)
-            if who not in selected:
+            assignee = f.get("assignee") or {}
+            who = assignee.get(self.identity)
+            reported = bool(reporter) and (f.get("reporter") or {}).get("name") == reporter
+            if match == "reported" and not reported:
                 return None
+            if not reported and who not in selected:
+                return None
+            # Jira may omit Issue Links when a field is hidden. The reporter
+            # still identifies an FMS task, but does not prove a site link.
+            if reported and f.get("issuelinks") is None:
+                f = {**f, "issuelinks": []}
             origins = sorted(
                 {
                     o["key"]
                     for key, group in sources.items()
-                    if who in group
+                    if reported or who in group
                     for o, _, _ in linked(f, key)
                 }
             )
+            # An unlinked Task belongs in FMS, never attribute it to an arbitrary site.
+            if not origins and not (reported and (all_projects or self.project.key == FIX)):
+                return None
             stamp = datetime.fromisoformat(f["updated"])
             if not stamp.tzinfo:
                 raise ValueError
-            if (
-                not origins
-                or not start <= stamp.astimezone(cfg.tz).date() <= through
-                or stamp > now
-            ):
+            if not start <= stamp.astimezone(cfg.tz).date() <= through or stamp > now:
                 return None
-            row = source._row(
-                issue, str(f["issuetype"]["id"]), who, f["issuetype"]["name"], selected[who]
+            who = who or "(unassigned)"
+            name = names.setdefault(
+                who, assignee.get("displayName") or ("未分配" if who == "(unassigned)" else who)
             )
+            row = source._row(issue, str(f["issuetype"]["id"]), who, f["issuetype"]["name"], name)
             return RecentItem(
                 **row.fact.model_dump(),
                 account=who,
+                reporter=reporter if reported else "",
                 updated_at=stamp,
                 versions=[v["name"] for v in f["fixVersions"]],
                 origins=origins,
@@ -504,7 +532,7 @@ class Desk:
                     start=start,
                     through=through,
                     cutoff=now,
-                    people=selected,
+                    people=names,
                     items=sorted(rows.values(), key=lambda i: i.updated_at, reverse=True),
                 )
             if time.monotonic() > deadline:

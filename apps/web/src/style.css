@@ -408,8 +408,16 @@ header {
   position: absolute;
   inset: 6% 5% 3% auto;
   width: min(38%, 440px);
-  background: url(/seal-desk.png) center / contain no-repeat;
+  pointer-events: none;
   z-index: -1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .art {
+    background: url(/seal-desk.png) center / contain no-repeat;
+  }
+  .art svg {
+    display: none;
+  }
 }
 .welcome {
   padding: 30px 36px;

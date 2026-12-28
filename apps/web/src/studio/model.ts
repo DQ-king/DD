@@ -44,6 +44,7 @@ export const kinds = {
   edit: ['润色草稿', WandSparkles, 'purple', '本地改写'],
   ask: ['人工补充', UserRoundPen, 'blue', '人工输入'],
 } as const
+export const fixed: Kind[] = ['source', 'review']
 export const core: Kind[] = ['source', 'facts', 'gaps', 'draft', 'review']
 export const prepare: Kind[] = ['jira', 'gitlab', 'condition', 'risk', 'check', 'plan', 'ask']
 export const tail: Kind[] = ['approval', 'feishu']
@@ -76,7 +77,7 @@ export const states = {
   CANCELLED: '已取消',
   UNKNOWN: '结果未知',
 }
-export const initial: Selection = { id: 'draft' }
+export const initial: Selection = { id: 'review' }
 export const fmt = { follow: '跟进进度', questions: '梳理问题', accept: '准备验收' }
 export const conditions = { all: '始终执行', high: '仅高优先级', normal: '仅中低优先级' }
 export const isDraft = (n: Step) => n.kind === 'draft' || n.kind === 'edit'
@@ -171,7 +172,10 @@ export function linkError(g: Graph, a: string, b: string) {
       (x.kind === 'approval' && y.kind === 'feishu')
     ))
       return '人工确认后依次连接审批、飞书通知'
-  } else if (isDraft(x) !== ['edit', 'review'].includes(y.kind))
+  } else if (
+    g.nodes.some((n) => n.kind === 'draft') &&
+    isDraft(x) !== ['edit', 'review'].includes(y.kind)
+  )
     return '检查和分析在起草前，润色在起草与确认之间'
   if (isDraft(x) && g.edges.some((e) => e[0] === a || e[1] === b))
     return '只保留一条草稿链，请先断开原连线'
@@ -185,6 +189,8 @@ export function linkError(g: Graph, a: string, b: string) {
   return reaches(b) ? '连线形成循环，无法接回上游' : ''
 }
 export function problem(g: Graph) {
+  if (!g.nodes.some((n) => n.kind === 'draft') && g.nodes.some((n) => n.kind === 'edit'))
+    return '请先添加草稿，或移除润色步骤'
   const sink = g.nodes.some((n) => n.kind === 'feishu')
     ? 'feishu'
     : g.nodes.some((n) => n.kind === 'approval')
@@ -259,7 +265,7 @@ export function parseFile(text: string) {
     edges: [],
     layout: {},
   }
-  if (core.some((k) => !keys.has(k))) throw Error('缺少必要的模板步骤')
+  if (fixed.some((k) => !keys.has(k))) throw Error('缺少必要的模板步骤')
   for (const e of edges) {
     if (!Array.isArray(e) || e.length !== 2 || linkError(graph, e[0], e[1]))
       throw Error('连线无效或存在循环')

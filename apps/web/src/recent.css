@@ -195,6 +195,7 @@ a.recent-row > span:nth-child(2) svg {
 }
 .recent-controls {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: 10px;

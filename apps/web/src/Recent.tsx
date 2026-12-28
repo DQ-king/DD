@@ -39,10 +39,15 @@ export default function Recent({
   const [unlimited, setUnlimited] = useState(
     () => !updated && new URLSearchParams(location.search).get('fixDays') === '0',
   )
+  const [match, chooseMatch] = useState(() => {
+    const value = new URLSearchParams(location.search).get('fixMatch')
+    return cfg.fix_reporter && (value === 'reported' || value === 'linked') ? value : 'combined'
+  })
   const [version, setVersion] = useState('')
   const [opened, open] = useState<{ project: string; key: string }>()
   const canFix = cfg.fix_board
   const fix = canFix && showFix
+  const includeReported = fix && cfg.fix_reporter && match !== 'linked'
   const days = fix && unlimited ? 0 : 90
   const period = fix ? updated : created
   const [results, setResults] = useState<Record<string, Result>>({})
@@ -65,8 +70,10 @@ export default function Recent({
     const url = new URL(location.href)
     if (fix) url.searchParams.set('board', 'fix')
     else url.searchParams.delete('board')
+    if (fix && match !== 'combined') url.searchParams.set('fixMatch', match)
+    else url.searchParams.delete('fixMatch')
     history.replaceState(history.state, '', url)
-  }, [fix])
+  }, [fix, match])
   useEffect(() => {
     if (!canFix) setFix(false)
     open(undefined)
@@ -78,7 +85,7 @@ export default function Recent({
       current.current?.abort()
       current.current = null
     }
-  }, [filter, refresh, fix, days, period])
+  }, [filter, refresh, fix, days, period, match])
   async function processItem(item: RecentResult['items'][number] & { project: string }) {
     const result = results[item.project]
     if (!result || !('items' in result) || current.current) return
@@ -104,7 +111,7 @@ export default function Recent({
   useEffect(() => {
     cache.current = {}
     setResults({})
-  }, [keys, refresh, fix, days, period])
+  }, [keys, refresh, fix, days, period, match])
   useEffect(() => {
     const controller = new AbortController()
     const queue = (!fix && filter === '*' ? keys : [filter]).filter((key) => !cache.current[key])
@@ -114,7 +121,7 @@ export default function Recent({
         if (!key) return
         const result = await (
           fix
-            ? client.fixes(key, days, controller.signal, period)
+            ? client.fixes(key, days, controller.signal, period, match)
             : client.recent(key, controller.signal, period)
         ).catch((e) => ({ error: reason(e) }))
         if (!controller.signal.aborted) {
@@ -130,10 +137,10 @@ export default function Recent({
       window.clearTimeout(start)
       controller.abort()
     }
-  }, [keys, refresh, filter, retry, fix, days, period])
+  }, [keys, refresh, filter, retry, fix, days, period, match])
   useEffect(() => {
     jump(0)
-  }, [filter, category, term, refresh, owner, version, days, fix, period])
+  }, [filter, category, term, refresh, owner, version, days, fix, period, match])
   const visible = !fix && filter === '*' ? keys : [filter]
   const success = visible.flatMap((k) => {
     const r = results[k]
@@ -146,7 +153,9 @@ export default function Recent({
   }
   const errors = visible.flatMap((k) => {
     const r = results[k]
-    return r && 'error' in r ? [cfg.projects[k] + ' · ' + k + '　' + r.error] : []
+    return r && 'error' in r
+      ? [(k === '*' ? '全部项目' : cfg.projects[k] + ' · ' + k) + '　' + r.error]
+      : []
   })
   const loading = visible.length - success.length - errors.length
   const busy = loading > 0
@@ -219,7 +228,7 @@ export default function Recent({
           f.status,
           ...(f.origins || []),
           ...(f.versions || []),
-          cfg.projects[f.project],
+          fix && !f.origins?.length ? 'FMS' : cfg.projects[f.project],
         ].some((s) => s.toLowerCase().includes(q))),
   )
   const pages = Math.ceil(rows.length / pageSize)
@@ -251,13 +260,24 @@ export default function Recent({
                 : period
                   ? '指定日期新建'
                   : '近 3 天新建'}{' '}
-              · {owner ? people.get(owner) || '已选成员' : '已配置的项目成员'}
+              ·{' '}
+              {owner
+                ? people.get(owner) || '已选成员'
+                : includeReported
+                  ? match === 'reported'
+                    ? '报告人 ' + cfg.fix_reporter
+                    : '成员关联及本人报告'
+                  : '已配置的项目成员'}
               <br />
               <span role="status">
                 {fix
                   ? loading
                     ? '正在核对 FMS 关联'
-                    : '仅统计关联原单的 FMS Task 和历史 Bugfix'
+                    : includeReported
+                      ? filter === '*' || filter === 'FMS'
+                        ? '含未关联现场项目的报告任务'
+                        : '仅显示已关联本项目的任务'
+                      : '仅统计关联原单的 FMS Task 和历史 Bugfix'
                   : loading
                     ? '正在查询 ' + loading + ' 个项目'
                     : '已读取 ' + success.length + ' / ' + visible.length + ' 个项目'}
@@ -305,7 +325,8 @@ export default function Recent({
         <div className="recent-head">
           <div>
             <h2>
-              {fix ? '关联 Fix' : '近期 Jira'} {success.length > 0 && <span>{rows.length}</span>}
+              {fix ? (includeReported ? 'FMS 修复任务' : '关联 Fix') : '近期 Jira'}{' '}
+              {success.length > 0 && <span>{rows.length}</span>}
             </h2>
             <small>
               {range && !period && (!fix || !!days) && dateLabel(range.input) + ' · '}
@@ -328,6 +349,21 @@ export default function Recent({
                 reload((n) => n + 1)
               }}
             />
+            {fix && cfg.fix_reporter && (
+              <select
+                aria-label="Fix 来源"
+                value={match}
+                onChange={(e) => {
+                  chooseMatch(e.target.value)
+                  setOwner('')
+                  setVersion('')
+                }}
+              >
+                <option value="combined">成员关联 + 本人报告</option>
+                <option value="reported">Reporter · {cfg.fix_reporter}</option>
+                <option value="linked">仅成员关联</option>
+              </select>
+            )}
             {fix && (
               <select
                 aria-label="筛选 Fix Version"
@@ -351,7 +387,7 @@ export default function Recent({
               value={owner}
               onChange={(e) => setOwner(e.target.value)}
             >
-              <option value="">全部项目成员</option>
+              <option value="">{includeReported ? '全部负责人' : '全部项目成员'}</option>
               {owner && !people.has(owner) && (
                 <option value={owner}>{busy ? '核验成员中…' : '已选成员不在结果中'}</option>
               )}
@@ -458,11 +494,21 @@ export default function Recent({
                 >
                   <span>
                     {f.key}
-                    <small>{cfg.projects[f.project]}</small>
+                    <small>
+                      {fix && !f.origins?.length ? 'FMS · 未关联现场' : cfg.projects[f.project]}
+                    </small>
                   </span>
                   <span>
                     {f.title} <PanelRightOpen size={13} />
-                    <small>{fix ? [f.type, ...(f.origins || [])].join(' · ') : f.type}</small>
+                    <small>
+                      {fix
+                        ? [
+                            f.type,
+                            ...(f.origins || []),
+                            ...(f.reporter ? ['Reporter ' + f.reporter] : []),
+                          ].join(' · ')
+                        : f.type}
+                    </small>
                     {fix && <em>{f.versions?.join(' · ') || '未设置版本'}</em>}
                   </span>
                   <span>
@@ -516,7 +562,7 @@ export default function Recent({
             ) : filtered ? (
               '没有匹配的事项'
             ) : fix ? (
-              '没有符合条件的关联 Fix'
+              '没有符合条件的 Fix'
             ) : period ? (
               '所选日期内没有新建事项'
             ) : (

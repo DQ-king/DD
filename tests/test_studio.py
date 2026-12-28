@@ -320,3 +320,56 @@ def test_multiple_calls_require_separate_confirmation(ledger, item, graph):
     assert calls[0]["messages"][0] != calls[1]["messages"][0]
     assert "何时反馈" not in str(calls[1])
     assert item.key not in str(calls)
+
+
+def test_deleted_template_retains_pending_and_immutable_history(studio, graph, item):
+    t = publish(studio, graph)
+    run = start(studio, t, item)
+    with pytest.raises(Problem):
+        studio.remove(studio.cfg, t.id, t.revision - 1)
+    studio.remove(studio.cfg, t.id, t.revision)
+    assert not studio.home(studio.cfg).templates
+    assert studio.home(studio.cfg).history[0].id == run.id
+    assert submit(studio, run, "review", "仍可定稿").state == "SAVED"
+    with pytest.raises(Problem):
+        start(studio, t, item, key="new-after-delete")
+    with pytest.raises(Problem):
+        studio.save(studio.cfg, SaveDraft(id=t.id, name="恢复", graph=graph, revision=t.revision))
+    assert publish(studio, graph).id != t.id
+
+
+def test_batch_atomic_receipt_and_independent_execution(studio, ledger, graph, item):
+    from backend.studio import BatchStart
+
+    t = publish(studio, graph)
+    inputs = [{"evidence": i.evidence_ref} for i in ledger.items(item.run_id).items[:3]]
+
+    def run(items, key="batch"):
+        return studio.batch_start(
+            studio.cfg, BatchStart(release=t.release_id, mode="assist", items=items), key
+        )
+
+    for bad in [inputs[:1] * 2, [inputs[0], {"evidence": "f" * 32}]]:
+        with pytest.raises(Problem):
+            run(bad)
+        assert not studio.home(studio.cfg).history
+    group = run(inputs)
+    assert len(group) == 3 and len({r.batch for r in group}) == 1
+    assert group == run(inputs)
+    with pytest.raises(Problem):
+        run(inputs[:2])
+    assert len(studio.home(studio.cfg).history) == 3
+    first = studio.read(studio.cfg, group[0].id)
+    assert submit(studio, first, "review", "只确认第一项").state == "SAVED"
+    assert studio.read(studio.cfg, group[1].id).state == "WAITING"
+
+
+def test_source_and_review_only(studio, item):
+    g = Graph(
+        nodes=[{"kind": k, "id": k, "name": k} for k in ["source", "review"]],
+        edges=[("source", "review")],
+    )
+    t = publish(studio, g)
+    run = start(studio, t, item)
+    assert run.steps["review"].status == "WAITING"
+    assert submit(studio, run, "review", "手动记录").state == "SAVED"

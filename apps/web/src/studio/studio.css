@@ -760,13 +760,6 @@ button.st-listrow:hover {
   padding: 4px 7px;
   pointer-events: none;
 }
-.wf-custom {
-  margin-top: 16px;
-  justify-content: flex-end;
-}
-.wf-custom .link {
-  font-size: 13px;
-}
 @media (max-width: 1250px) {
   .st-work {
     grid-template-columns: 187px minmax(0, 1fr) 255px;
@@ -1109,4 +1102,83 @@ button.st-listrow:hover {
   max-height: 62dvh;
   overflow-y: auto;
   padding-right: 4px;
+}
+.st-availability {
+  display: block;
+  color: #606b8a;
+  font-size: 12px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.st-seed .st-availability {
+  color: var(--fg);
+}
+.st-dialog.st-guide {
+  max-height: none;
+}
+.st-guide h3 {
+  margin: 22px 0 8px;
+  font-size: 15px;
+}
+.st-guide h3:first-child {
+  margin-top: 0;
+}
+.st-guide .btn {
+  margin-top: 12px;
+}
+.st-target {
+  background: #f6f7fc;
+  border-radius: 12px;
+  margin: 10px 0;
+  padding: 12px;
+}
+.st-target b {
+  font-size: 13px;
+}
+.st-target button {
+  margin-top: 6px;
+}
+.st-binding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(82px, 25%);
+  gap: 10px;
+}
+.st-binding label {
+  margin: 8px 0 0;
+  min-width: 0;
+}
+.st-dialog .st-pick {
+  justify-content: flex-start;
+  gap: 14px;
+  margin-top: 10px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.st-batch {
+  background: #f7f8ff;
+  padding: 12px 20px;
+  gap: 10px;
+  color: #4f5899;
+}
+.st-batch button {
+  margin-left: auto;
+}
+.st-launch .st-tabs {
+  gap: 8px;
+}
+.st-warn {
+  flex-wrap: wrap;
+}
+@media (max-width: 960px) {
+  .st-library .st-listrow {
+    flex-wrap: wrap;
+  }
+  .st-library .st-listrow .st-buttons {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .st-listrow .st-buttons .btn {
+    padding-inline: 9px;
+  }
 }

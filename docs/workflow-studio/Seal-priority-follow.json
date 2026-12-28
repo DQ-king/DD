@@ -1,0 +1,22 @@
+{
+  "schema": "seal.studio/1",
+  "definition": {
+    "template": "issue.follow",
+    "nodes": [
+      { "id": "source", "kind": "source", "name": "读取事项" },
+      { "id": "facts", "kind": "facts", "name": "梳理现状" },
+      { "id": "risk", "kind": "risk", "name": "风险检查", "when": "high" },
+      { "id": "ask", "kind": "ask", "name": "人工补充", "question": "谁负责下一步？预计何时完成？" },
+      { "id": "draft", "kind": "draft", "name": "生成跟进草稿", "format": "follow", "model": "local" },
+      { "id": "review", "kind": "review", "name": "人工确认" }
+    ],
+    "edges": [
+      ["source", "facts"],
+      ["facts", "risk"],
+      ["source", "ask"],
+      ["risk", "draft"],
+      ["ask", "draft"],
+      ["draft", "review"]
+    ]
+  }
+}

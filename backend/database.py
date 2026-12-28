@@ -183,6 +183,7 @@ class StudioTemplate(Base):
     name: Mapped[str] = mapped_column(String(60))
     revision: Mapped[int] = mapped_column(default=1)
     latest: Mapped[int] = mapped_column(default=0)
+    deleted_name: Mapped[str | None] = mapped_column(String(60))
     graph: Mapped[dict] = mapped_column(JSON)
     updated: Mapped[float] = mapped_column(Float(53))
 
@@ -200,6 +201,7 @@ class StudioRelease(Base):
 
 class StudioRun(Base):
     __tablename__ = "studio_runs"
+    batch: Mapped[str | None] = mapped_column(String(64))
     __table_args__ = (
         UniqueConstraint("scope", "token", name="uq_studio_start"),
         Index("ix_studio_history", "scope", "updated"),

@@ -13,6 +13,7 @@ from .sources import JiraCloudSource
 
 class RecentItem(Fact):
     account: str
+    reporter: str = ""
     versions: list[str] = Field(default_factory=list)
     origins: list[str] = Field(default_factory=list)
     updated_at: datetime | None = None

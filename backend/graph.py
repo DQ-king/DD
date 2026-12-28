@@ -28,7 +28,8 @@ Kind = Literal[
     "approval",
     "feishu",
 ]
-REQUIRED = ("source", "facts", "gaps", "draft", "review")
+RESERVED = ("source", "facts", "gaps", "draft", "review")
+REQUIRED = ("source", "review")
 NodeKey = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,39}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]
 FORMATS = {"follow": "follow", "questions": "diagnose", "accept": "accept"}
@@ -69,7 +70,7 @@ class GraphNode(Closed):
             or PRIVATE.search(self.question or "")
         ):
             raise ValueError("节点名称或描述无效")
-        if (self.kind in REQUIRED or self.id in REQUIRED) and self.kind != self.id:
+        if (self.kind in RESERVED or self.id in RESERVED) and self.kind != self.id:
             raise ValueError("基础节点标识不可变")
         if self.focus and self.kind != "plan":
             raise ValueError("只有模型分析可以指定侧重点")
@@ -91,7 +92,7 @@ class Position(Closed):
 
 
 class Graph(Closed):
-    nodes: list[GraphNode] = Field(min_length=5, max_length=15)
+    nodes: list[GraphNode] = Field(min_length=2, max_length=15)
     edges: list[tuple[NodeKey, NodeKey]] = Field(max_length=110)
     layout: dict[NodeKey, Position] = Field(default_factory=dict, max_length=15)
 
@@ -116,11 +117,11 @@ class Graph(Closed):
 
     @property
     def goal(self):
-        return FORMATS[next(n.format for n in self.nodes if n.kind == "draft")]
+        return FORMATS[next((n.format for n in self.nodes if n.kind == "draft"), "follow")]
 
 
 def compile_graph(graph: Graph):
-    """Only one entry and sink. A single draft chain must follow every preparation path."""
+    """One entry and sink. When present, the draft must follow every preparation path."""
     nodes = {n.id: n for n in graph.nodes}
     before = {i: [] for i in nodes}
     after = {i: [] for i in nodes}
@@ -130,6 +131,8 @@ def compile_graph(graph: Graph):
         if sum(n.kind == kind for n in graph.nodes) > 1:
             raise Problem(422, "每种查询、审批或通知节点最多使用一次")
     kinds = {n.kind for n in graph.nodes}
+    if "edit" in kinds and "draft" not in kinds:
+        raise Problem(422, "请先添加草稿，或移除润色步骤")
     sink = "feishu" if "feishu" in kinds else "approval" if "approval" in kinds else "review"
     for a, b in graph.edges:
         left, right = nodes[a].kind, nodes[b].kind
@@ -138,7 +141,7 @@ def compile_graph(graph: Graph):
         if left in TAIL or right in ("approval", "feishu"):
             if (left, right) not in (("review", "approval"), ("approval", "feishu")):
                 raise Problem(422, "请按照人工确认、审批、飞书通知的顺序连接")
-        elif (left in ("draft", "edit")) != (right in ("review", "edit")):
+        elif "draft" in kinds and (left in ("draft", "edit")) != (right in ("review", "edit")):
             raise Problem(422, "连线类型不匹配。分析和补充应在起草前，润色应在起草后")
         before[b].append(a)
         after[a].append(b)
@@ -146,11 +149,11 @@ def compile_graph(graph: Graph):
         if (k != "source" and not before[k]) or (n.kind != sink and not after[k]):
             raise Problem(422, f"「{n.name}」尚未接入完整流程")
         if n.kind == "condition" and any(
-            nodes[b].kind in REQUIRED or len(before[b]) != 1 for b in after[k]
+            nodes[b].kind in RESERVED or len(before[b]) != 1 for b in after[k]
         ):
             raise Problem(422, "条件判断之后需先连接独立的查询、检查、模型或人工补充步骤，再汇合")
         if (n.kind in ("draft", "edit") and len(after[k]) != 1) or (
-            n.kind in ("edit", "review") and len(before[k]) != 1
+            "draft" in kinds and n.kind in ("edit", "review") and len(before[k]) != 1
         ):
             raise Problem(422, "起草、润色与确认必须依次连接，不能拆成多份草稿")
     order = []
@@ -177,6 +180,8 @@ class Stage(Closed):
     repo: str = ""
     iid: int | None = None
     head_sha: str = ""
+    manual_mr: bool = False
+    refreshable: bool = False
     mr_state: Literal["opened", "merged", "closed", "locked"] | None = None
     expires: datetime | None = None
     approver: str = ""
@@ -241,7 +246,7 @@ def assemble(graph, steps, base):
         if n.kind in ("facts", "gaps", "check", "risk", "plan", "ask", *READS)
         and steps[n.id].status == "DONE"
     ]
-    return base + "\n\n跟进依据\n" + "\n".join(notes)
+    return base + "\n\n跟进依据\n" + "\n".join(notes) if notes else base
 
 
 def run_local(n, graph, steps, item, before):
@@ -276,6 +281,8 @@ def run_local(n, graph, steps, item, before):
         text = steps[before[n.id][0]].output
         return "请协助核对以下事项，确认后请回复下一步安排。\n\n" + text.strip() + "\n\n谢谢。"
     if n.kind == "review":
+        if "draft" not in steps:
+            return ""
         return steps[before[n.id][0]].output
     raise Problem(422, "未登记的步骤")
 
@@ -291,7 +298,7 @@ def progress(graph: Graph, item: Item, mode: Mode, steps: dict[str, Stage], answ
         step.started = utc(time.time())
         step.engine = step.engine or "本地规则"
         if (
-            n.kind not in REQUIRED
+            n.kind not in RESERVED
             and any(steps[a].bypass for a in before[n.id])
             and len(before[n.id]) == 1
         ):

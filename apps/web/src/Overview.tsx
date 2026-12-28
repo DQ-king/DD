@@ -1,4 +1,5 @@
 import { useState, useId, useMemo } from 'react'
+import DeskSeal from './DeskSeal'
 import dayjs from 'dayjs'
 import {
   ArrowUp,
@@ -85,7 +86,7 @@ export function Overview({
   return (
     <>
       <section className="hero">
-        <div className="art" aria-hidden />
+        <DeskSeal />
         <div className="welcome">
           <h1>
             {greet}，{cfg.operator}

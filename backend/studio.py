@@ -1,10 +1,12 @@
 """Project-scoped drafts, immutable releases and resumable graph runs."""
 
+import hashlib
 import json
 import time
 from datetime import datetime
 from typing import Annotated, Literal
 
+import httpx
 from pydantic import Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -12,8 +14,18 @@ from sqlalchemy.exc import IntegrityError
 from . import business
 from .assistant import ModelGateway
 from .connections import host
-from .contracts import Closed, Item, Problem
-from .database import Case, Dispatch, Observation, StudioRelease, StudioRun, StudioTemplate, uid
+from .contracts import Closed, Item, Problem, Query
+from .database import (
+    Case,
+    Dispatch,
+    Observation,
+    Run,
+    StudioRelease,
+    StudioRun,
+    StudioTemplate,
+    uid,
+)
+from .domain import Page, ReadFailure, verified_rows
 from .flows import (
     INSTRUCTION,
     PRIVATE,
@@ -38,7 +50,7 @@ from .graph import (
     input_fields,
     progress,
 )
-from .ledger import utc
+from .ledger import item_view, log_event, utc
 from .routing import provider_config
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
@@ -76,6 +88,7 @@ class Template(Closed):
 
 
 class RunHead(Closed):
+    batch: str | None = None
     id: str
     release: str
     name: str
@@ -90,17 +103,28 @@ class StudioHome(Closed):
     repositories: list[str]
     destination: str
     notification_blocked: str
+    jira_blocked: str
+    gitlab_blocked: str
     templates: list[Template]
     engines: list[FlowChoice]
     history: list[RunHead]
 
 
-class StartGraph(Closed):
+class BatchTarget(Closed):
     repo: str = Field("", max_length=200)
     iid: int | None = Field(None, ge=1, le=2147483647, strict=True)
-    release: Ref
     evidence: Ref
+
+
+class StartGraph(BatchTarget):
+    release: Ref
     mode: Mode
+
+
+class BatchStart(Closed):
+    release: Ref
+    mode: Mode
+    items: list[BatchTarget] = Field(min_length=2, max_length=30)
 
 
 class StepCommand(Revision):
@@ -204,7 +228,9 @@ class Studio:
                     (StudioRelease.template == StudioTemplate.id)
                     & (StudioRelease.number == StudioTemplate.latest),
                 )
-                .where(StudioTemplate.scope == scope.namespace)
+                .where(
+                    StudioTemplate.scope == scope.namespace, StudioTemplate.deleted_name.is_(None)
+                )
                 .order_by(StudioTemplate.updated.desc())
             )
             rows = s.execute(
@@ -219,6 +245,7 @@ class Studio:
             for row, r, obs in rows:
                 history.append(
                     RunHead(
+                        batch=row.batch,
                         id=row.id,
                         release=r.id,
                         name=r.name,
@@ -232,8 +259,23 @@ class Studio:
             catalog = self.directory.read(s)
             project = catalog.project(scope.project)
             destination, blocked = business.destination(scope, catalog)
+            repos = business.repositories(scope, project)
+            jira_blocked = gitlab_blocked = ""
+            if scope.mode == "jira":
+                if "jira" in catalog.paused_connections or not scope.jira_token:
+                    jira_blocked = "请配置 Jira 并恢复连接"
+                if (
+                    "gitlab" in catalog.paused_connections
+                    or not scope.gitlab_url
+                    or not scope.gitlab_token
+                ):
+                    gitlab_blocked = "请配置 GitLab 并恢复连接"
+                elif not repos:
+                    gitlab_blocked = "请在项目管理中配置可用的代码仓"
             return StudioHome(
-                repositories=business.repositories(scope, project),
+                repositories=repos,
+                jira_blocked=jira_blocked,
+                gitlab_blocked=gitlab_blocked,
                 destination=destination,
                 notification_blocked=blocked,
                 templates=[template_view(t, r) for t, r in templates],
@@ -245,7 +287,9 @@ class Studio:
         t = one(
             s,
             select(StudioTemplate).where(
-                StudioTemplate.scope == scope.namespace, StudioTemplate.id == tid
+                StudioTemplate.scope == scope.namespace,
+                StudioTemplate.id == tid,
+                StudioTemplate.deleted_name.is_(None),
             ),
         )
         if revision is not None and t.revision != revision:
@@ -277,6 +321,16 @@ class Studio:
             t.updated = time.time()
             s.flush()
             return template_view(t, s.scalar(current(t)))
+
+    def remove(self, scope, tid, revision):
+        with self.db.transaction() as s:
+            self.directory.guard(s, scope)
+            t = self.template(s, scope, tid, revision)
+            # Preserve release foreign keys for the inbox, history and read-back.
+            t.deleted_name = t.name
+            t.name = "deleted-" + t.id
+            t.revision += 1
+            return {"removed": tid}
 
     def publish(self, scope, tid, revision):
         with self.db.transaction() as s:
@@ -352,86 +406,199 @@ class Studio:
         with self.db.session() as s:
             return self.view(s, scope, self.find(s, scope, rid))
 
+    def refresh_jira(self, scope, evidence):
+        # Fetch the same issue endpoint used for notification checks, not a possibly
+        # lagging search index. Store a new observation and never edit the original.
+        with self.db.session() as s:
+            self.directory.guard_query(s, scope)
+            item, complete = source(s, scope, evidence)
+            if (
+                scope.mode != "jira"
+                or not complete
+                or scope.project not in scope.allowed_jira_projects
+            ):
+                raise Problem(403, "只能刷新已完成查询中的真实 Jira。")
+            external_id = s.get(Case, item.case_id).external_id
+        try:
+            with httpx.Client(
+                transport=self.transport,
+                timeout=scope.request_timeout_seconds,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                fresh = business.read_jira(client, scope, item, external_id)
+            now = time.time()
+            day = fresh.fact.created_at.astimezone(scope.tz).date()
+            query = Query(start=day, through=day, issue_key=item.key)
+            facts = verified_rows(Page([fresh], None), query, scope, now)
+            if external_id not in facts:
+                raise Problem(409, "当前事项超出查询范围，请核对 Jira。")
+        except (ReadFailure, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            raise Problem(502, "无法刷新 Jira，请核对连接、负责人和事项权限。") from None
+        with self.db.transaction() as s:
+            self.directory.guard_query(s, scope)
+            run = Run(
+                id=uid(),
+                scope=scope.namespace,
+                query=query.model_dump(mode="json", by_alias=True),
+                status="SUCCEEDED",
+                started=now,
+                updated=now,
+                cutoff=now,
+                pages=1,
+                count=1,
+                seq=0,
+            )
+            s.add(run)
+            s.flush()
+            obs = Observation(
+                run=run.id,
+                case=item.case_id,
+                at=now,
+                page=1,
+                first_seen=False,
+                snapshot=fresh.fact.model_dump(mode="json"),
+            )
+            s.add(obs)
+            log_event(s, run, "SUCCEEDED", "已从 Jira 详情刷新 1 项，原快照与审批保持独立。")
+            s.flush()
+            return item_view(obs)
+
     def start(self, scope, body: StartGraph, token):
         with self.db.transaction() as s:
             self.directory.guard(s, scope)
-            prev = s.scalar(
-                select(StudioRun).where(
-                    StudioRun.scope == scope.namespace, StudioRun.token == token
+            return self._start(s, scope, body, token)
+
+    def batch_start(self, scope, body: BatchStart, token):
+        batch = hashlib.sha256(token.encode()).hexdigest()
+        payload = body.model_dump_json()
+        tokens = [
+            hashlib.sha256(f"{batch}:{index}:{payload}".encode()).hexdigest()
+            for index in range(len(body.items))
+        ]
+        with self.db.transaction() as s:
+            self.directory.guard(s, scope)
+            previous = set(
+                s.scalars(
+                    select(StudioRun.token).where(
+                        StudioRun.scope == scope.namespace, StudioRun.batch == batch
+                    )
                 )
             )
-            if prev:
-                previous = next((v for v in stages(prev).values() if v.iid), Stage())
-                if (prev.evidence, prev.release, prev.mode, previous.repo, previous.iid) != (
-                    body.evidence,
-                    body.release,
-                    body.mode,
-                    body.repo,
-                    body.iid,
-                ):
-                    raise Problem(409, "此提交键已用于另一次运行")
-                return self.view(s, scope, prev)
-            item, complete = source(s, scope, body.evidence)
-            if not complete:
-                raise Problem(409, "本次查询尚未完成，请先完成采集")
-            release = self.release(s, scope, body.release)
-            graph = Graph.model_validate(release.graph)
-            catalog = self.directory.read(s)
-            engines = {c.id: c for c in choices(self.cfg, catalog, scope.project)[0]}
-            project = catalog.project(scope.project)
-            has_mr = any(n.kind == "gitlab" for n in graph.nodes)
-            notify = any(n.kind == "feishu" for n in graph.nodes)
-            if has_mr and (not body.iid or body.repo not in business.repositories(scope, project)):
-                raise Problem(403, "请指定已授权代码仓和 MR 编号")
-            if not has_mr and (body.iid or body.repo):
-                raise Problem(422, "此流程没有 GitLab 查询节点")
-            to, blocked = business.destination(scope, catalog)
-            if notify and blocked:
-                raise Problem(403, blocked)
-            steps = {}
-            for n in graph.nodes:
-                step = Stage(
-                    simulated=scope.mode == "fixture" and n.kind in (*READS, "approval", "feishu")
+            if previous and previous != set(tokens):
+                raise Problem(409, "该批次已提交，不能替换事项、版本或 MR。")
+            # No network I/O here. Validate and start the entire selection in one transaction.
+            runs = []
+            cases = set()
+            for index, target in enumerate(body.items):
+                request = StartGraph(release=body.release, mode=body.mode, **target.model_dump())
+                try:
+                    run = self._start(s, scope, request, tokens[index], batch)
+                except Problem as exc:
+                    raise Problem(
+                        exc.status, f"第 {index + 1} 项未通过检查，未创建批次。{exc.message}"
+                    ) from None
+                if run.item.case_id in cases:
+                    raise Problem(422, "同一事项只可选一个快照，请取消重复选择。")
+                cases.add(run.item.case_id)
+                runs.append(
+                    RunHead(
+                        id=run.id,
+                        batch=batch,
+                        release=run.release.id,
+                        name=run.release.name,
+                        number=run.release.number,
+                        state=run.state,
+                        key=run.item.key,
+                        title=run.item.title,
+                        updated=run.updated,
+                    )
                 )
-                if n.kind in READS:
-                    step.engine = "只读查询"
-                    step.recipient = (
-                        host(scope.jira_url if n.kind == "jira" else scope.gitlab_url)
-                        if not step.simulated
-                        else ""
-                    )
-                    step.fields = (
-                        {"事项": item.key}
-                        if n.kind == "jira"
-                        else {"代码仓": body.repo, "MR": f"!{body.iid}"}
-                    )
-                    if n.kind == "gitlab":
-                        step.repo, step.iid = body.repo, body.iid
-                if notify and n.kind in ("approval", "feishu"):
-                    step.recipient = to
-                if n.kind in (*READS, "feishu") and not step.simulated:
-                    business.check_scope(scope, catalog, n.kind, step)
-                if n.model and body.mode == "assist":
-                    m = engines.get(n.model)
-                    if not m or m.reason:
-                        raise Problem(403, f"「{n.name}」模型不可用，请检查授权或选手动逐步")
-                    step.engine = m.label
-                    step.recipient = m.recipient
-                steps[n.id] = step
-            row = StudioRun(
-                scope=scope.namespace,
-                release=release.id,
-                evidence=body.evidence,
-                mode=body.mode,
-                revision=0,
-                token=token,
-                created=time.time(),
-                config=catalog.revision,
+            return runs
+
+    def _start(self, s, scope, body, token, batch=None):
+        prev = s.scalar(
+            select(StudioRun).where(StudioRun.scope == scope.namespace, StudioRun.token == token)
+        )
+        if prev:
+            if prev.batch != batch:
+                raise Problem(409, "提交键已被其他运行使用")
+            previous = next((v for v in stages(prev).values() if v.iid), Stage())
+            if (prev.evidence, prev.release, prev.mode, previous.repo, previous.iid) != (
+                body.evidence,
+                body.release,
+                body.mode,
+                body.repo,
+                body.iid,
+            ):
+                raise Problem(409, "此提交键已用于另一次运行")
+            return self.view(s, scope, prev)
+        item, complete = source(s, scope, body.evidence)
+        if not complete:
+            raise Problem(409, "本次查询尚未完成，请先完成采集")
+        release = self.release(s, scope, body.release)
+        self.template(s, scope, release.template)
+        graph = Graph.model_validate(release.graph)
+        catalog = self.directory.read(s)
+        engines = {c.id: c for c in choices(self.cfg, catalog, scope.project)[0]}
+        project = catalog.project(scope.project)
+        has_mr = any(n.kind == "gitlab" for n in graph.nodes)
+        notify = any(n.kind == "feishu" for n in graph.nodes)
+        if has_mr and (not body.iid or body.repo not in business.repositories(scope, project)):
+            raise Problem(403, "请指定已授权代码仓和 MR 编号")
+        if not has_mr and (body.iid or body.repo):
+            raise Problem(422, "此流程没有 GitLab 查询节点")
+        to, blocked = business.destination(scope, catalog)
+        if notify and blocked:
+            raise Problem(403, blocked)
+        steps = {}
+        for n in graph.nodes:
+            step = Stage(
+                simulated=scope.mode == "fixture" and n.kind in (*READS, "approval", "feishu")
             )
-            persist(row, progress(graph, item, body.mode, steps))
-            s.add(row)
-            s.flush()
-            return self.view(s, scope, row)
+            if n.kind in READS:
+                step.engine = "只读查询"
+                step.recipient = (
+                    host(scope.jira_url if n.kind == "jira" else scope.gitlab_url)
+                    if not step.simulated
+                    else ""
+                )
+                step.fields = (
+                    {"事项": item.key}
+                    if n.kind == "jira"
+                    else {"代码仓": body.repo, "MR": f"!{body.iid}"}
+                )
+                if n.kind == "gitlab":
+                    step.repo, step.iid = body.repo, body.iid
+                    step.manual_mr = scope.personal
+                    if step.manual_mr:
+                        step.fields["手动关联"] = item.key
+            if notify and n.kind in ("approval", "feishu"):
+                step.recipient = to
+            if n.kind in (*READS, "feishu") and not step.simulated:
+                business.check_scope(scope, catalog, n.kind, step)
+            if n.model and body.mode == "assist":
+                m = engines.get(n.model)
+                if not m or m.reason:
+                    raise Problem(403, f"「{n.name}」模型不可用，请检查授权或选手动逐步")
+                step.engine = m.label
+                step.recipient = m.recipient
+            steps[n.id] = step
+        row = StudioRun(
+            scope=scope.namespace,
+            release=release.id,
+            evidence=body.evidence,
+            mode=body.mode,
+            revision=0,
+            token=token,
+            batch=batch,
+            created=time.time(),
+            config=catalog.revision,
+        )
+        persist(row, progress(graph, item, body.mode, steps))
+        s.add(row)
+        s.flush()
+        return self.view(s, scope, row)
 
     def route(self, s, scope, row, graph, node, step, item, steps):
         body = FlowStart(
@@ -683,6 +850,7 @@ class Studio:
             result = "DONE"
         except Problem as exc:
             result = "UNKNOWN" if exc.status == 503 else "FAILED"
+            step.refreshable = isinstance(exc, business.JiraChanged)
             value = exc.message
         with self.db.transaction() as s:
             self.directory.lock(s)

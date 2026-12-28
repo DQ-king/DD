@@ -443,3 +443,90 @@ def test_inbox_approval_and_unknown_delivery_are_read_only(live, has_id):
         remote.reply_chat = st.cfg.feishu_chat_id
         assert execute(st, unknown, "feishu", "reconcile").state == "SAVED"
         assert not read_inbox(st).total
+
+
+def test_display_differences_do_not_break_feishu(live):
+    st, remote, body = live
+    run = command(st, ready(st, body), "approval", "approve")
+    remote.issue["fields"]["created"] = (
+        remote.issue["fields"]["created"].split(".")[0][:19] + "+0000"
+    )
+    remote.issue["fields"]["summary"] += " "
+    remote.issue["id"] = 101
+    assert execute(st, run, "feishu", "send").state == "SAVED"
+    assert len(remote.messages) == 1
+
+
+def test_stale_status_detail_refresh_and_restart(live):
+    st, remote, body = live
+    run = command(st, ready(st, body), "approval", "approve")
+    remote.issue["fields"]["status"]["name"] = "已解决"
+    failure = execute(st, run, "feishu", "send")
+    failed = failure.steps["feishu"]
+    assert failure.state == "FAILED" and failed.refreshable and "状态" in failed.output
+    assert not remote.messages
+    new = st.refresh_jira(st.cfg, body.evidence)
+    assert new.case_id == run.item.case_id and new.evidence_ref != body.evidence
+    assert new.status == "已解决" and st.read(st.cfg, run.id).item.status == "处理中"
+    retry = st.start(st.cfg, body.model_copy(update={"evidence": new.evidence_ref}), "restart")
+    assert retry.steps["approval"].status == "PENDING"
+    assert execute(st, retry, "jira").steps["jira"].status == "DONE"
+    assert not remote.messages
+
+
+def test_refresh_revalidates_identity_and_pauses(live):
+    st, remote, body = live
+    remote.issue["id"] = "999"
+    with pytest.raises(Problem):
+        st.refresh_jira(st.cfg, body.evidence)
+    config = st.directory.read()
+    config.paused_connections = ["jira"]
+    st.directory.save(config)
+    with pytest.raises(Problem):
+        st.refresh_jira(st.cfg, body.evidence)
+    assert len(remote.calls) == 1
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_manual_mr_no_text_reference_keeps_head_checks(live, changed):
+    from backend.local import LocalSettings
+
+    st, remote, body = live
+    st.cfg = st.directory.cfg = LocalSettings(_env_file=None, **st.cfg.model_dump())
+    remote.mr.update(title="修复页面", description=None)
+    run = ready(st, body)
+    assert run.steps["gitlab"].manual_mr and "手动指定" in run.steps["gitlab"].output
+    run = command(st, run, "approval", "approve")
+    if changed:
+        remote.mr["sha"] = "d" * 40
+    final = execute(st, run, "feishu", "send")
+    assert final.state == ("FAILED" if changed else "SAVED")
+    assert len(remote.messages) == (0 if changed else 1)
+
+
+def test_batch_preserves_each_manual_mr_and_waits_for_consent(live):
+    from backend.local import LocalSettings
+    from backend.studio import BatchStart
+
+    st, remote, body = live
+    st.cfg = st.directory.cfg = LocalSettings(_env_file=None, **st.cfg.model_dump())
+    remote.issue.update(id="102", key="FEL2WD-2")
+    book = Ledger(st.db, st.cfg)
+    query = book.command("start", "another-query", request(st.cfg))
+    Worker(book, remote).tick()
+    other = book.items(query.run_id).items[0]
+    batch = BatchStart(
+        release=body.release,
+        mode=body.mode,
+        items=[
+            {"repo": REPO, "iid": 42, "evidence": body.evidence},
+            {"repo": REPO, "iid": 77, "evidence": other.evidence_ref},
+        ],
+    )
+    runs = st.batch_start(st.cfg, batch, "review-two")
+    assert not remote.calls and not remote.messages
+    for head, iid, key in zip(runs, [42, 77], ["FEL2WD-1", "FEL2WD-2"], strict=True):
+        steps = st.read(st.cfg, head.id).steps
+        assert steps["gitlab"].iid == iid and steps["gitlab"].fields["手动关联"] == key
+        assert steps["jira"].status == steps["gitlab"].status == "CONSENT"
+        assert steps["approval"].status == steps["feishu"].status == "PENDING"

@@ -704,6 +704,7 @@ export default function WorkflowPage({
           <Graph flow={flow} current={node} select={select} />
           {!flow && (
             <div className="wf-row wf-custom">
+              <small>上方为内置五步。自定义节点、批量处理和飞书通知请进入工作流。</small>
               <button className="link" onClick={() => useTemplate(item)}>
                 <Workflow size={15} /> 使用已发布工作流 <ArrowRight size={14} />
               </button>

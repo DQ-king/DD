@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
-import { Modal, Select, Spin } from 'antd'
+import { Modal, Drawer, Spin } from 'antd'
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,6 +18,9 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
+  BookOpen,
+  Layers,
   Waypoints,
   GitPullRequest,
   Workflow,
@@ -28,7 +31,8 @@ import {
   type Graph,
   type Instance,
   type Template,
-  type Release,
+  arrange,
+  createNode,
   type S,
   example,
   nextNode,
@@ -41,6 +45,7 @@ import {
 import { RunPanel, type Action } from './Inspector'
 import Canvas from './Canvas'
 import Editor from './Editor'
+import Launch, { type LaunchTarget } from './Launch'
 import './studio.css'
 
 const seeds = [
@@ -124,7 +129,30 @@ function remember(key?: string, id?: string) {
 }
 type Settings = { cfg: Config; items: Item[] }
 type Edit = { name: string; graph: Graph; template?: Template }
-type Launch = { t: Template; versions: Release[] }
+function reminder() {
+  const graph = example(0)
+  graph.nodes.find((n) => n.kind === 'draft')!.model = 'local'
+  graph.nodes.push(createNode('approval', 'approve'), createNode('feishu', 'notify'))
+  graph.edges.push(['review', 'approve'], ['approve', 'notify'])
+  return arrange(graph)
+}
+function availability(g: Graph, home: S['StudioHome'], cfg: Config) {
+  const has = (kind: string) => g.nodes.some((n) => n.kind === kind)
+  const why =
+    ((has('jira') || has('feishu')) && home.jira_blocked) ||
+    (has('gitlab') && home.gitlab_blocked) ||
+    (has('feishu') && home.notification_blocked)
+  if (why) return why
+  if ((has('jira') || has('gitlab') || has('feishu')) && cfg.source === 'fixture')
+    return '模拟业务数据'
+  const blocked = g.nodes.some(
+    (n) => n.model && !home.engines.some((m) => m.id === n.model && !m.reason),
+  )
+  if (blocked) return '可手动运行 · 模型待配置'
+  if (has('feishu')) return '通知需审批 · ' + home.destination
+  if (has('gitlab') || has('jira')) return '可发起 · 需授权读取'
+  return '可发起 · 本地定稿'
+}
 function exportRun(run: Instance, tz: string) {
   const text = [
     run.release.name + ' · v' + run.release.number,
@@ -148,7 +176,17 @@ function exportRun(run: Instance, tz: string) {
   ]
   download(run.item.key + '-' + run.id.slice(0, 7) + '.txt', text.join('\n\n'))
 }
-function Runner({ first, close, tz }: { first: Instance; close: () => void; tz: string }) {
+function Runner({
+  first,
+  close,
+  tz,
+  restart,
+}: {
+  first: Instance
+  close: () => void
+  tz: string
+  restart: (t: LaunchTarget) => void
+}) {
   const [run, load] = useState(first),
     [selected, pick] = useState(nextNode(first)),
     [panel, show] = useState(true)
@@ -240,6 +278,31 @@ function Runner({ first, close, tz }: { first: Instance; close: () => void; tz: 
           {dateOf(run.item.observed_at, tz, 'MM-DD HH:mm')} 快照
         </small>
       </div>
+      {run.state === 'FAILED' && Object.values(run.steps).some((s) => s.refreshable) && (
+        <div className="st-warn">
+          <span>{Object.values(run.steps).find((s) => s.refreshable)?.output}</span>
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={async () => {
+              lock(true)
+              try {
+                restart({
+                  previous: run,
+                  target: await client.refreshEvidence(run.item.evidence_ref),
+                })
+              } catch (e) {
+                warn(reason(e))
+              } finally {
+                lock(false)
+              }
+            }}
+          >
+            <RefreshCw size={15} />
+            刷新 Jira 并重新准备
+          </button>
+        </div>
+      )}
       {error && (
         <div role="alert" className="st-warn">
           {error}
@@ -299,19 +362,15 @@ export default function Studio({ cfg, items }: Settings) {
     [error, warn] = useState(''),
     [editing, edit] = useState<Edit>(),
     [tab, switchTab] = useState<'library' | 'history'>('library')
-  const [launch, open] = useState<Launch>(),
-    [release, version] = useState(''),
-    [mode, choose] = useState<'manual' | 'assist'>('assist'),
-    [launchErr, fail] = useState('')
+  const [launch, open] = useState<LaunchTarget>()
   const [run, show] = useState<Instance>(),
-    [busy, lock] = useState(false),
     [filter, search] = useState('')
-  const [target, bind] = useState<Item>(),
-    [evidence, pick] = useState('')
-  const [repo, setRepo] = useState(''),
-    [iid, setIid] = useState('')
+  const [target, bind] = useState<Item>()
+  const [deleting, remove] = useState<Template>(),
+    [busy, lock] = useState(false)
+  const [guide, explain] = useState(false)
+  const [batch, focusBatch] = useState('')
   const file = useRef<HTMLInputElement>(null)
-  const receipt = useRef<{ payload: string; key: string } | null>(null)
   const params = new URLSearchParams(location.search)
   const refresh = () =>
     client
@@ -383,180 +442,66 @@ export default function Studio({ cfg, items }: Settings) {
     remember('template', t.id)
     set((h) => (h ? { ...h, templates: [t, ...h.templates.filter((a) => a.id !== t.id)] } : h))
   }
-  const options = target
-    ? [target, ...items.filter((a) => a.evidence_ref !== target.evidence_ref)]
-    : items
-  async function prepare(t: Template) {
-    fail('')
-    pick(target?.evidence_ref || '')
-    version(t.release_id || '')
-    choose('assist')
-    setRepo(home?.repositories[0] || '')
-    setIid(cfg.source === 'fixture' ? '42' : '')
-    open({ t, versions: [] })
-    try {
-      const versions = await client.versions(t.id)
-      open((l) => (l?.t.id === t.id ? { ...l, versions } : l))
-    } catch (e) {
-      fail(reason(e))
-    }
+  function prepare(t: Template) {
+    open({ template: t, target })
   }
-  async function start() {
-    if (busy || !evidence || !release) return
+  async function confirmDelete() {
+    if (!deleting || busy) return
     lock(true)
-    fail('')
     try {
-      const body = {
-          evidence,
-          release,
-          mode,
-          ...(hasMR ? { repo, iid: Number(iid) } : { repo: '' }),
-        },
-        payload = JSON.stringify(body)
-      if (receipt.current?.payload !== payload)
-        receipt.current = { payload, key: crypto.randomUUID() }
-      const r = await client.startGraph(body, receipt.current.key)
-      receipt.current = null
-      remember('instance', r.id)
-      open(undefined)
-      edit(undefined)
-      show(r)
+      await client.removeGraph(deleting)
+      set((old) =>
+        old ? { ...old, templates: old.templates.filter((t) => t.id !== deleting.id) } : old,
+      )
+      warn('')
     } catch (e) {
-      fail(reason(e))
+      warn(reason(e))
     } finally {
       lock(false)
+      remove(undefined)
     }
   }
-  const launchVersion = launch?.versions.find((v) => v.id === release)
-  const selection = options.find((i) => i.evidence_ref === evidence)
-  const routes =
-    launchVersion?.graph.nodes
-      .filter((n) => n.model)
-      .map((n) => ({ n, m: home?.engines.find((m) => m.id === n.model) })) ?? []
-  const hasMR = launchVersion?.graph.nodes.some((n) => n.kind === 'gitlab')
-  const hasSend = launchVersion?.graph.nodes.some((n) => n.kind === 'feishu')
-  const noModel = mode === 'assist' && routes.some(({ m }) => !m || !!m.reason)
-  const disabled =
-    noModel ||
-    (hasSend && !!home?.notification_blocked) ||
-    (hasMR && (!repo || !/^[1-9]\d{0,9}$/.test(iid) || Number(iid) > 2147483647))
-  const dialog = (
-    <Modal
-      open={!!launch}
-      title="运行已发布工作流"
-      okText="开始运行"
-      cancelText="取消"
-      centered
-      confirmLoading={busy}
-      onOk={start}
-      okButtonProps={{ disabled: !selection || !launchVersion || disabled }}
-      onCancel={() => {
-        if (!busy) open(undefined)
+  const dialog = launch && home && (
+    <Launch
+      launch={launch}
+      cfg={cfg}
+      home={home}
+      items={items}
+      cancel={() => open(undefined)}
+      started={(r) => {
+        remember('instance', r.id)
+        open(undefined)
+        edit(undefined)
+        focusBatch('')
+        show(r)
       }}
-    >
-      <div className="st-dialog">
-        <label>
-          工作流版本
-          <select value={release} onChange={(e) => version(e.target.value)}>
-            {launch?.versions.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name} · v{v.number}
-                {v.number === launch.t.latest ? '（最新）' : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label htmlFor="st-issue">选择事项</label>
-        <Select
-          id="st-issue"
-          showSearch
-          style={{ width: '100%' }}
-          optionFilterProp="label"
-          value={evidence || undefined}
-          onChange={pick}
-          placeholder="按事项编号、标题或负责人搜索"
-          options={options.map((i) => ({
-            label: i.key + ' · ' + i.title + ' · ' + i.assignee,
-            value: i.evidence_ref,
-          }))}
-          notFoundContent="请先在事项列表完成一次查询"
-        />
-        {selection && (
-          <p>
-            {cfg.source_name} · {dateOf(selection.observed_at, cfg.timezone, 'YYYY-MM-DD HH:mm')}{' '}
-            快照 · {selection.priority}优先级
-          </p>
-        )}
-        {hasMR && (
-          <>
-            <label>
-              代码仓
-              <select value={repo} onChange={(e) => setRepo(e.target.value)}>
-                {!home?.repositories.length && <option value="">暂无授权仓库</option>}
-                {home?.repositories.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              MR 编号
-              <input
-                inputMode="numeric"
-                placeholder="填写数字 IID"
-                value={iid}
-                maxLength={10}
-                onChange={(e) => setIid(e.target.value)}
-              />
-            </label>
-          </>
-        )}
-        {hasSend && (
-          <div className="st-note">
-            {home?.notification_blocked || '飞书接收群　' + home?.destination}
-          </div>
-        )}
-        <label>
-          处理方式
-          <select value={mode} onChange={(e) => choose(e.target.value as 'assist' | 'manual')}>
-            <option value="assist">Seal 辅助</option>
-            <option value="manual">手动逐步 · 不调用模型</option>
-          </select>
-        </label>
-        {mode === 'assist' &&
-          routes.map(({ n, m }) => (
-            <div className="st-row" key={n.id}>
-              {n.name}
-              <span>{m?.reason || m?.label || '模型不可用'}</span>
-            </div>
-          ))}
-        <div className="st-note">
-          <ShieldCheck size={16} />
-          {noModel
-            ? '当前路由不可用，请切换手动逐步或检查模型授权。'
-            : cfg.source === 'fixture'
-              ? 'Jira、GitLab 和飞书使用模拟数据。外部模型仍需逐次授权。'
-              : '只读查询与外部模型逐次授权。真实通知须审批后另行确认。'}
-        </div>
-        {launchErr && (
-          <p className="st-red" role="alert">
-            {launchErr}
-          </p>
-        )}
-      </div>
-    </Modal>
+      batched={(runs) => {
+        remember()
+        open(undefined)
+        edit(undefined)
+        switchTab('history')
+        search('')
+        focusBatch(runs[0].batch || '')
+        set({ ...home, history: [...runs, ...home.history].slice(0, 60) })
+        void refresh()
+      }}
+    />
   )
   if (run)
     return (
-      <Runner
-        first={run}
-        close={() => {
-          switchTab('history')
-          leave()
-        }}
-        tz={cfg.timezone}
-      />
+      <>
+        <Runner
+          key={run.id}
+          first={run}
+          restart={open}
+          close={() => {
+            switchTab('history')
+            leave()
+          }}
+          tz={cfg.timezone}
+        />
+        {dialog}
+      </>
     )
   if (editing && home)
     return (
@@ -575,7 +520,10 @@ export default function Studio({ cfg, items }: Settings) {
     )
   const match = (s: string) => s.toLowerCase().includes(filter.trim().toLowerCase())
   const templates = home?.templates.filter((t) => match(t.name)) || [],
-    runs = home?.history.filter((t) => match(t.name + t.key + t.title)) || []
+    runs =
+      home?.history.filter(
+        (t) => (!batch || t.batch === batch) && match(t.name + t.key + t.title),
+      ) || []
   return (
     <div className="st-library">
       <div className="st-row st-top">
@@ -584,6 +532,10 @@ export default function Studio({ cfg, items }: Settings) {
           <p>编排处理步骤，发布后即可在 {cfg.project_name} 中复用。</p>
         </div>
         <div className="st-buttons">
+          <button className="btn" onClick={() => explain(true)}>
+            <BookOpen size={16} />
+            配置指南
+          </button>
           <input
             hidden
             type="file"
@@ -653,6 +605,7 @@ export default function Studio({ cfg, items }: Settings) {
                 <ArrowRight size={16} />
               </h3>
               <p>{hint}</p>
+              {home && <small className="st-availability">{availability(graph, home, cfg)}</small>}
             </div>
           </button>
         ))}
@@ -664,6 +617,7 @@ export default function Studio({ cfg, items }: Settings) {
               aria-pressed={tab === 'library'}
               onClick={() => {
                 search('')
+                focusBatch('')
                 switchTab('library')
               }}
             >
@@ -696,6 +650,15 @@ export default function Studio({ cfg, items }: Settings) {
             </button>
           </div>
         </div>
+        {tab === 'history' && batch && (
+          <div className="st-row st-batch">
+            <Layers size={15} />
+            本批次 · {runs.length} 项
+            <button className="link" onClick={() => focusBatch('')}>
+              查看全部记录
+            </button>
+          </div>
+        )}
         {tab === 'library' ? (
           templates.length ? (
             templates.map((t) => (
@@ -705,6 +668,15 @@ export default function Studio({ cfg, items }: Settings) {
                 </span>
                 <div className="st-namecell">
                   <b>{t.name}</b>
+                  {home && (
+                    <small className="st-availability">
+                      {!t.latest
+                        ? '发布后可运行'
+                        : t.changed
+                          ? '运行沿用上次发布的版本'
+                          : availability(t.graph, home, cfg)}
+                    </small>
+                  )}
                   <p>
                     {t.graph.nodes.length} 个节点 · 更新于{' '}
                     {dateOf(t.updated, cfg.timezone, 'MM-DD HH:mm')}
@@ -716,6 +688,14 @@ export default function Studio({ cfg, items }: Settings) {
                 <div className="st-buttons">
                   <button
                     className="icon"
+                    title="删除工作流"
+                    aria-label={'删除工作流 ' + t.name}
+                    onClick={() => remove(t)}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                  <button
+                    className="icon"
                     title="复制为新模板"
                     aria-label={'复制 ' + t.name}
                     onClick={() => openDraft(t.name.slice(0, 52) + ' 副本', t.graph)}
@@ -724,6 +704,14 @@ export default function Studio({ cfg, items }: Settings) {
                   </button>
                   <button className="btn" onClick={() => openDraft(t.name, t.graph, t)}>
                     编辑
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={!t.latest}
+                    onClick={() => open({ template: t, target, batch: true })}
+                  >
+                    <Layers size={14} />
+                    批量运行
                   </button>
                   <button className="btn primary" disabled={!t.latest} onClick={() => prepare(t)}>
                     <Play size={14} />
@@ -749,6 +737,7 @@ export default function Studio({ cfg, items }: Settings) {
                   {r.key} · {r.title}
                 </b>
                 <p>
+                  {r.batch && '批次 ' + r.batch.slice(0, 6) + ' · '}
                   {r.name} · v{r.number} · {dateOf(r.updated, cfg.timezone, 'MM-DD HH:mm')}
                 </p>
               </div>
@@ -765,6 +754,72 @@ export default function Studio({ cfg, items }: Settings) {
           />
         )}
       </section>
+      <Modal
+        open={!!deleting}
+        title="删除工作流？"
+        centered
+        okText="确认删除"
+        okButtonProps={{ danger: true }}
+        cancelText="取消"
+        confirmLoading={busy}
+        onOk={confirmDelete}
+        onCancel={() => {
+          if (!busy) remove(undefined)
+        }}
+      >
+        「{deleting?.name}
+        」将从我的工作流移除，已发布版本不能再发起新任务。已有运行和审批记录保留。需要备份时请先进入编辑页导出草稿。
+      </Modal>
+      <Drawer open={guide} onClose={() => explain(false)} title="配置指南" width={460}>
+        <div className="st-dialog st-guide">
+          <h3>{cfg.project_name} · 运行条件</h3>
+          {home && (
+            <>
+              <p>
+                Jira　
+                {cfg.source === 'fixture'
+                  ? '模拟查询'
+                  : home.jira_blocked || '已配置，执行时核对事项'}
+              </p>
+              <p>
+                GitLab　
+                {cfg.source === 'fixture'
+                  ? '模拟查询'
+                  : home.gitlab_blocked || home.repositories.join('、')}
+              </p>
+              <p>飞书　{home.notification_blocked || home.destination}</p>
+            </>
+          )}
+          <h3>1　选择起点</h3>
+          <p>
+            「事项处理」内置的五步流程可直接用。想定制步骤，先点示例创建草稿。只想发群提醒时，可以使用下方模板，无需
+            MR 或外部模型。
+          </p>
+          <button
+            className="btn primary"
+            onClick={() => {
+              explain(false)
+              openDraft('飞书提醒', reminder())
+            }}
+          >
+            从飞书提醒创建
+          </button>
+          <h3>2　调整节点</h3>
+          <p>
+            点节点修改名称和参数。用「节点类型」替换检查或分析，点「删除节点」或按 Delete
+            去掉步骤。点连线的加号可以插入新步骤。入口和定稿保留。
+          </p>
+          <h3>3　验证并发布</h3>
+          <p>
+            试运行只用模拟样本。退出后点发布。运行时选单条或批量选择本项目的查询结果。草稿修改后要重新发布才会生效。
+          </p>
+          <h3>4　核对结果</h3>
+          <p>
+            Seal
+            辅助会推进本地步骤，手动逐步可以自行填写。读取真实系统、调用外部模型以及发送通知需按提示确认。到「运行历史」继续处理每条事项。
+          </p>
+        </div>
+      </Drawer>
       {dialog}
     </div>
   )

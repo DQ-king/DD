@@ -17,7 +17,7 @@ const dateQuery = (range: Range) =>
   '?' + new URLSearchParams({ from: range.from, through: range.through })
 export type RecentResult = Schema['RecentResult']
 export type InboxResult = Schema['Inbox']
-export type Fact = Omit<Schema['RecentItem'], 'account'>
+export type Fact = Omit<Schema['RecentItem'], 'account' | 'reporter'>
 export type LocalView = Schema['LocalView']
 export type Config = Schema['Capability']
 export type Run = Schema['RunInfo']
@@ -93,9 +93,12 @@ function post<T>(path: string, body?: unknown, key?: string, target = project) {
   )
 }
 export const client = {
-  fixes: (source: string, days: number, signal: AbortSignal, range?: Range) =>
+  fixes: (source: string, days: number, signal: AbortSignal, range?: Range, match = 'combined') =>
     api<RecentResult>(
-      '/jira/fixes' + (range ? dateQuery(range) : '?days=' + days),
+      '/jira/fixes' +
+        (range ? dateQuery(range) : '?days=' + days) +
+        '&match=' +
+        encodeURIComponent(match),
       { signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]) },
       source,
     ),
@@ -121,6 +124,12 @@ export const client = {
     })
   },
   studio: () => api<Schema['StudioHome']>('/studio'),
+  startBatch: (body: Schema['BatchStart'], key: string) =>
+    post<Schema['RunHead'][]>('/studio/batches', body, key),
+  refreshEvidence: (evidence: string) =>
+    post<Item>('/studio/evidence/' + encodeURIComponent(evidence) + '/refresh', {}),
+  removeGraph: (t: Schema['Template']) =>
+    post('/studio/templates/' + encodeURIComponent(t.id) + '/delete', { revision: t.revision }),
   saveGraph: (body: Schema['SaveDraft']) => post<Schema['Template']>('/studio/drafts', body),
   publishGraph: (id: string, revision: number) =>
     post<Schema['Template']>('/studio/templates/' + encodeURIComponent(id) + '/publish', {

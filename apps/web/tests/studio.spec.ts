@@ -214,3 +214,96 @@ test('插入查询及条件，自动补齐通知依赖，防止绕过审批', as
   await button(page, '试运行').click()
   await expect(page.locator('[data-kind=risk].SKIPPED')).toBeVisible()
 })
+
+test('精简默认节点、替换、批量发起和删除模板后继续处理', async ({ page }) => {
+  await library(page)
+  await button(page, '新建工作流').click()
+  await page.getByLabel('模板名称').fill('批量演练')
+  const select = async (kind: string) => page.locator('.st-node[data-kind=' + kind + ']').click()
+  await select('facts')
+  await page.getByLabel('节点类型').selectOption('check')
+  await page.getByLabel('节点名称').fill('我的验收清单')
+  await expect(page.locator('[data-kind=check]')).toContainText('我的验收清单')
+  await select('check')
+  await button(page, '删除节点').click()
+  await select('gaps')
+  await page.keyboard.press('Delete')
+  await expect(page.locator('.st-node')).toHaveCount(3)
+  await select('draft')
+  await button(page, '删除节点').click()
+  await expect(page.locator('.st-node')).toHaveCount(2)
+  await button(page, '添加生成跟进草稿').click()
+  await publish(page)
+  await button(page, '返回模板库').click()
+  const row = page.locator('.st-listrow').filter({ hasText: '批量演练' })
+  await row.getByRole('button', { name: '批量运行' }).click()
+  await button(page, '全选当前结果').click()
+  await expect(button(page, '开始批量运行')).toBeEnabled()
+  await button(page, '开始批量运行').click()
+  await expect(page.locator('.st-batch')).toContainText(/本批次 · \d+ 项/)
+  expect(await page.locator('button.st-listrow').count()).toBeGreaterThan(1)
+  await page.getByRole('button', { name: /我的工作流/ }).click()
+  await button(page, '删除工作流 批量演练').click()
+  await button(page, '确认删除').click()
+  await expect(row).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('.st-cards')).toBeVisible()
+  await expect(row).toHaveCount(0)
+  await button(page, '运行历史').click()
+  await row.first().click()
+  await expect(page.locator('.st-node.WAITING')).toHaveCount(1)
+  await expect(page.getByLabel('步骤内容')).not.toHaveValue('')
+})
+test('配置指南可直接生成无 MR 的飞书提醒', async ({ page }) => {
+  await library(page)
+  await button(page, '配置指南').click()
+  await button(page, '从飞书提醒创建').click()
+  await expect(page.locator('.st-node[data-kind=feishu]')).toHaveCount(1)
+  await expect(page.locator('.st-node[data-kind=gitlab]')).toHaveCount(0)
+  await expect(page.locator('.st-node[data-kind=approval]')).toHaveCount(1)
+  await button(page, '试运行').click()
+  await expect(page.locator('.st-node[data-kind=review].WAITING')).toBeVisible()
+})
+
+test('Jira 变化后单条刷新，核对新快照后才能重新发起', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('.row').first().locator('.issue-process').click()
+  await button(page, '使用已发布工作流').click()
+  await expect(page.locator('.st-context')).toBeVisible()
+  await button(page, '新建工作流').click()
+  await page.getByLabel('模板名称').fill('刷新 Jira 演练')
+  await publish(page)
+  let oldRef = ''
+  let submitted: string[] = []
+  await page.route('**/api/v1/studio/runs?*', async (route) => {
+    const body = route.request().postDataJSON()
+    submitted.push(body.evidence)
+    if (submitted.length === 1) {
+      const response = await route.fetch()
+      const run = await response.json()
+      oldRef = run.item.evidence_ref
+      run.state = 'FAILED'
+      run.steps.review = {
+        ...run.steps.review,
+        status: 'FAILED',
+        refreshable: true,
+        output: '状态已变化',
+      }
+      await page.route('**/studio/evidence/*/refresh*', async (r) => {
+        expect(r.request().url()).toContain(oldRef)
+        await r.fulfill({
+          json: { ...run.item, evidence_ref: 'new-snapshot', title: '更新后的标题' },
+        })
+      })
+      return route.fulfill({ response, json: run })
+    }
+    return route.fulfill({ status: 409, json: { message: '模拟中止' } })
+  })
+  await button(page, '运行').click()
+  await button(page, '开始运行').click()
+  await button(page, '刷新 Jira 并重新准备').click()
+  await expect(page.locator('.st-target')).toContainText('更新后的标题')
+  expect(submitted).toEqual([oldRef])
+  await button(page, '开始运行').click()
+  await expect.poll(() => submitted).toEqual([oldRef, 'new-snapshot'])
+})

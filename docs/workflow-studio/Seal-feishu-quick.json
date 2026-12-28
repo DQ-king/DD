@@ -1,0 +1,17 @@
+{
+  "schema": "seal.studio/1",
+  "definition": {
+    "template": "issue.follow",
+    "nodes": [
+      { "id": "source", "kind": "source", "name": "读取事项" },
+      { "id": "review", "kind": "review", "name": "手写提醒正文" },
+      { "id": "approval", "kind": "approval", "name": "审批本次提醒" },
+      { "id": "feishu", "kind": "feishu", "name": "核对群并发送" }
+    ],
+    "edges": [
+      ["source", "review"],
+      ["review", "approval"],
+      ["approval", "feishu"]
+    ]
+  }
+}

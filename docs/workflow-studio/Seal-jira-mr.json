@@ -1,0 +1,20 @@
+{
+  "schema": "seal.studio/1",
+  "definition": {
+    "template": "issue.follow",
+    "nodes": [
+      { "id": "source", "kind": "source", "name": "读取事项" },
+      { "id": "jira", "kind": "jira", "name": "核对 Jira 现状" },
+      { "id": "gitlab", "kind": "gitlab", "name": "核对指定 MR" },
+      { "id": "draft", "kind": "draft", "name": "汇总跟进依据", "format": "follow", "model": "local" },
+      { "id": "review", "kind": "review", "name": "核对并保存" }
+    ],
+    "edges": [
+      ["source", "jira"],
+      ["source", "gitlab"],
+      ["jira", "draft"],
+      ["gitlab", "draft"],
+      ["draft", "review"]
+    ]
+  }
+}

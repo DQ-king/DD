@@ -1,8 +1,10 @@
 # Seal · 个人工作台
 
-**v0.13.0 · FMS Task 和 GitLab 工作项**　[操作说明](docs/jira-desk.md) · [项目摘要](docs/seal-context.md) · [整体设计复盘与能力清单](docs/design-review-0.10.md) · [Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
+**v0.14.0 · 自定义工作流、批量处理与 FMS 报告人查询**　[工作流配置指南](docs/workflow-guide.md) · [Jira 操作说明](docs/jira-desk.md) · [项目摘要](docs/seal-context.md) · [整体设计复盘与能力清单](docs/design-review-0.10.md) · [Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
 
-**[Jira 工作台](http://127.0.0.1:3000/)**　点标题或输入完整编号，可评论、分配、创建 FMS **Task** 并关联原单，设置版本、手动流转状态。FMS Fix 视图按项目、更新时间和版本汇总新 Task 与历史 Bugfix。详情中可直接在 GitLab 代码仓创建 Issue。
+**[工作流](http://127.0.0.1:3000/?view=studio)**　打开「配置指南」查看当前项目的运行条件，或直接创建不要求 MR 的飞书提醒。支持改节点类型、删除节点与模板、批量发起 2 至 30 条事项。本机个人版可手动关联 MR。遇到 Jira 业务字段变化，可刷新单条重新准备。本地审批和发送仍逐条确认。
+
+**[Jira 工作台](http://127.0.0.1:3000/)**　点标题或输入完整编号，可评论、分配、创建 FMS **Task** 并关联原单，设置版本、手动流转状态。FMS Fix 视图按项目、更新时间和版本汇总新 Task 与历史 Bugfix。本机 Jira Data Center 默认补查 Reporter 为 `qiang.deng` 的任务。查看未关联原单的历史记录可选择「全部项目 → FMS Fix → Reporter → 全部时间」。详情中可直接在 GitLab 代码仓创建 Issue。
 
 **个人版权限变更**　用 `Seal.command` 或 `start.py` 启动后，Jira 和 GitLab 直接按各自 Token 和远端账号权限执行。旧 Jira 写入开关、项目和仓库白名单不再限制本机手动操作。只需要查看时请使用只读凭据。每次写入仍需预览并确认，模型没有写入工具。详见[操作与升级说明](docs/jira-desk.md)。
 
