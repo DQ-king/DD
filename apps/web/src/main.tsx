@@ -139,7 +139,7 @@ function App() {
       cfg?.jira_home &&
       filter !== '*' &&
       filter !== cfg.project &&
-      ['items', 'flow', 'studio', 'evaluation', 'stars', 'history'].includes(view)
+      view !== 'home'
     ) {
       location.assign('/?project=' + encodeURIComponent(filter) + '&view=' + view)
       return
@@ -161,14 +161,7 @@ function App() {
       setFlowSeed((x) => x + 1)
       setDetail(undefined)
     }
-    if (
-      view === 'items' ||
-      view === 'evaluation' ||
-      view === 'connections' ||
-      view === 'flow' ||
-      view === 'studio'
-    )
-      url.searchParams.set('view', view)
+    if (view !== 'home') url.searchParams.set('view', view)
     else url.searchParams.delete('view')
     window.history.replaceState(null, '', url)
     setTab(view)
@@ -193,7 +186,7 @@ function App() {
             <p>{error}</p>
             {location.search && (
               <a className="link" href="/">
-                返回英国 POF
+                返回工作台
               </a>
             )}
             <button className="btn" onClick={store.refresh}>
@@ -280,13 +273,7 @@ function App() {
                         }
                       : undefined
                   }
-                  href={
-                    '/?project=' +
-                    key +
-                    (tab === 'items' || tab === 'connections' || tab === 'flow' || tab === 'studio'
-                      ? '&view=' + tab
-                      : '')
-                  }
+                  href={'/?project=' + key + (tab !== 'home' ? '&view=' + tab : '')}
                 >
                   {name} · {key} {key === selected && <Check size={15} />}
                 </a>
@@ -295,7 +282,7 @@ function App() {
                 className="link"
                 onClick={() => {
                   projectOpen(false)
-                  setModal('config')
+                  setModal('projects')
                   menu(false)
                 }}
               >
@@ -510,7 +497,13 @@ function App() {
               </div>
             }
           >
-            <Recent cfg={cfg} filter={filter} select={selectProject} />
+            <Recent
+              cfg={cfg}
+              filter={filter}
+              select={selectProject}
+              configure={() => setModal('people')}
+              connections={() => go('connections')}
+            />
           </Suspense>
         ) : tab === 'evaluation' || tab === 'connections' || tab === 'flow' || tab === 'studio' ? (
           <Suspense
@@ -656,6 +649,12 @@ function App() {
           <Assistant
             cfg={cfg}
             run={run}
+            runs={store.runs}
+            chooseProject={board && filter === '*' && Object.keys(cfg.projects).length > 1}
+            onProject={(key) => {
+              if (key === cfg.project) selectProject(key)
+              else location.assign('/?project=' + encodeURIComponent(key) + '&setup=ask')
+            }}
             start={prompt}
             close={close}
             query={query}
@@ -764,7 +763,8 @@ function App() {
             </p>
             <h3>3　问 Seal</h3>
             <p>
-              输入「高优先级事项」或负责人姓名，查看本次查询中的明细。列表筛选不会改变助手的分析范围。
+              选择一个项目和一份台账快照，再按优先级、负责人或单个 Jira 编号提问。
+              首页的多项目统计与列表筛选不会改变问答范围。可在问答中切换快照或重新查询。
             </p>
             <h3>4　查看运行记录</h3>
             <p>

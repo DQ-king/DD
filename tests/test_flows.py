@@ -251,3 +251,49 @@ def test_no_replay_or_late_result(ledger, item, case, expected, n):
     check = f.read(f.cfg, row.id)
     assert not check.draft and check.state == expected and check.error
     assert len(calls) == n and f.history(f.cfg)[0].state == expected
+
+
+def repeat_snapshot(ledger, item, *, changed=False):
+    from backend.sources import FixtureSource
+
+    class Requery(FixtureSource):
+        def fetch(self, query, cursor, cutoff):
+            page = super().fetch(query, cursor, cutoff)
+            for row in page.rows:
+                if changed and row.fact.key == item.key:
+                    row.fact.title += "（补充信息）"
+            return page
+
+    rid = ledger.command("start", "new-query-" + str(changed), request(ledger.cfg)).run_id
+    worker = Worker(ledger, Requery(ledger.cfg))
+    while worker.tick():
+        pass
+    return next(i for i in ledger.items(rid).items if i.case_id == item.case_id)
+
+
+def test_work_in_progress_follows_case_without_overwriting_evidence(ledger, item):
+    f = Workflows(Directory(ledger.cfg, ledger.db))
+    body = FlowStart(evidence=item.evidence_ref, mode="manual", goal="follow", revision=0)
+    first, _ = f.start(f.cfg, body, "local-draft")
+    second = repeat_snapshot(ledger, item)
+    assert item.evidence_ref != second.evidence_ref
+    resume = f.options(f.cfg, second.evidence_ref).pending
+    assert resume and resume.id == first.id and resume.same_facts
+    other = next(i for i in ledger.items(second.run_id).items if i.case_id != item.case_id)
+    assert not f.options(f.cfg, other.evidence_ref).pending
+    changed = repeat_snapshot(ledger, item, changed=True)
+    old = f.options(f.cfg, changed.evidence_ref).pending
+    assert old and old.id == first.id and not old.same_facts
+    assert f.read(f.cfg, first.id).item == item
+    move(f, first, "cancel")
+    assert not f.options(f.cfg, second.evidence_ref).pending
+
+
+def test_inflight_remote_draft_blocks_new_snapshot_of_same_case(ledger, item):
+    f, body = external(ledger, item, lambda _: pytest.fail("no remote calls"))
+    first, queued = f.start(f.cfg, body, "first-attempt")
+    second = repeat_snapshot(ledger, item)
+    assert queued and f.options(f.cfg, second.evidence_ref).pending.id == first.id
+    with pytest.raises(Problem, match="正在生成建议"):
+        f.start(f.cfg, body.model_copy(update={"evidence": second.evidence_ref}), "second-attempt")
+    assert len(f.history(f.cfg)) == 1

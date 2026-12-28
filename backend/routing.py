@@ -198,7 +198,7 @@ def routed_answer(
         if not item.ready:
             log.append(item.name + " · " + item.reason)
             continue
-        if directory.read().revision != plan.revision:
+        if not directory.matches(ledger.cfg, plan.revision):
             raise Problem(409, "配置已发生变化，请核对新的路由后重试")
         provider = "local"
         provider_cfg = cfg
@@ -213,7 +213,7 @@ def routed_answer(
                 rid,
                 body.model_copy(update={"model": provider}),
             )
-            if directory.read().revision != plan.revision:
+            if not directory.matches(ledger.cfg, plan.revision):
                 raise Problem(409, "配置已发生变化，请刷新后重试")
             result.model = item.id
             result.revision = plan.revision

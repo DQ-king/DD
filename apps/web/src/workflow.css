@@ -470,6 +470,12 @@
 .wf-resume {
   background: #edeeff;
   color: #565d98;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.wf-resume.changed {
+  background: #fff6ea;
+  color: #91541e;
 }
 .wf-spinner {
   animation: wfspin 1s linear infinite;

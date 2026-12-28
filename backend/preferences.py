@@ -430,6 +430,19 @@ class Directory:
         with self.db.transaction() as s:
             self.lock(s)
             check(s)
+            # Refresh can change the effective permission scope without a catalog edit.
+            # Do not strand a queued query or switch the roster halfway through paging.
+            future = self.cfg.model_copy()
+            future._roster = fresh
+            proposed = Directory(future, self.db).read(s)
+            for p in self.read(s).projects:
+                before = scoped(self.cfg, p).namespace
+                if before != scoped(future, proposed.project(p.key)).namespace and s.scalar(
+                    select(Run.id)
+                    .where(Run.scope == before, Run.status.in_(["RUNNING", "QUEUED"]))
+                    .limit(1)
+                ):
+                    raise Problem(409, p.name + " 仍有查询运行，请先完成或取消后再刷新成员")
             self.cfg._roster = fresh
             self.cfg._roster_notice = ""
         return fresh
@@ -440,6 +453,13 @@ class Directory:
                 text("SELECT pg_advisory_xact_lock(hashtext(:owner))"),
                 {"owner": self.cfg.namespace},
             )
+
+    def matches(self, scope, revision, session=None):
+        data = self.read(session)
+        return (
+            data.revision == revision
+            and scoped(self.cfg, data.project(scope.project)).namespace == scope.namespace
+        )
 
     def guard(self, s, scope):
         self.lock(s)

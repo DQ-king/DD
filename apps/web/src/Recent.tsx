@@ -10,7 +10,7 @@ import {
 import { Spin } from 'antd'
 import { client, dateOf, reason, type Config, type RecentResult } from './client'
 import { Overview } from './Overview'
-import { Priority, Status, type Category } from './Issues'
+import { labels, Priority, Status, type Category } from './Issues'
 import './recent.css'
 
 type Result = RecentResult | { error: string }
@@ -20,21 +20,31 @@ export default function Recent({
   cfg,
   filter,
   select,
+  configure,
+  connections,
 }: {
   cfg: Config
   filter: string
   select: (k: string) => void
+  configure: () => void
+  connections: () => void
 }) {
   const [results, setResults] = useState<Record<string, Result>>({})
   const [refresh, reload] = useState(0)
+  const [retry, retryFailed] = useState(0)
   const [category, change] = useState<Category>('all')
   const [term, search] = useState('')
   const [owner, setOwner] = useState('')
   const [pending, setPending] = useState('')
   const [problem, setProblem] = useState('')
   const current = useRef<AbortController | null>(null)
-  useEffect(() => {
+  function clearFilters() {
     setOwner('')
+    search('')
+    change('all')
+  }
+  useEffect(clearFilters, [filter])
+  useEffect(() => {
     setProblem('')
     setPending('')
     return () => {
@@ -91,7 +101,7 @@ export default function Recent({
       window.clearTimeout(start)
       controller.abort()
     }
-  }, [keys, refresh, filter])
+  }, [keys, refresh, filter, retry])
   useEffect(() => {
     jump(0)
   }, [filter, category, term, refresh, owner])
@@ -110,6 +120,14 @@ export default function Recent({
   })
   const loading = visible.length - success.length - errors.length
   const busy = loading > 0
+  function retryErrors() {
+    for (const key of visible) {
+      const result = cache.current[key]
+      if (result && 'error' in result) delete cache.current[key]
+    }
+    setResults({ ...cache.current })
+    retryFailed((n) => n + 1)
+  }
   const all = useMemo(
     () =>
       Object.values(results)
@@ -129,6 +147,7 @@ export default function Recent({
     [all, filter, owner],
   )
   const q = term.trim().toLowerCase()
+  const filtered = !!q || !!owner || category !== 'all'
   const rows = items.filter(
     (f) =>
       (category === 'all' || category === f.category) &&
@@ -158,7 +177,7 @@ export default function Recent({
         board={{
           summary: (
             <p>
-              近 3 天新建 · {owner ? people.get(owner) : '已配置的项目成员'}
+              近 3 天新建 · {owner ? people.get(owner) || '已选成员' : '已配置的项目成员'}
               <br />
               <span role="status">
                 {loading
@@ -211,6 +230,9 @@ export default function Recent({
               onChange={(e) => setOwner(e.target.value)}
             >
               <option value="">全部项目成员</option>
+              {owner && !people.has(owner) && (
+                <option value={owner}>{busy ? '核验成员中…' : '已选成员不在结果中'}</option>
+              )}
               {Array.from(people)
                 .sort((a, b) => a[1].localeCompare(b[1], 'zh'))
                 .map(([id, name]) => (
@@ -229,6 +251,22 @@ export default function Recent({
             </button>
           </div>
         </div>
+        {filtered && (
+          <div className="recent-filters">
+            <span>
+              {[
+                owner && (people.get(owner) || '已选成员'),
+                category !== 'all' && labels[category],
+                q && '搜索「' + term.trim() + '」',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+            <button className="link" onClick={clearFilters}>
+              清除筛选
+            </button>
+          </div>
+        )}
         {problem && (
           <div className="recent-error" role="alert">
             {problem}
@@ -238,11 +276,22 @@ export default function Recent({
           <div className="recent-error" role="alert">
             <b>
               <TriangleAlert size={15} />
-              统计仅包含读取成功的项目
+              {success.length ? '统计仅包含读取成功的项目' : '暂时无法核实项目数据'}
             </b>
             {errors.map((s) => (
               <div key={s}>{s}</div>
             ))}
+            <div className="recent-recovery">
+              <button className="link" disabled={busy || !!pending} onClick={retryErrors}>
+                重试失败项目
+              </button>
+              <button className="link" onClick={configure}>
+                检查项目成员
+              </button>
+              <button className="link" onClick={connections}>
+                检查连接
+              </button>
+            </div>
           </div>
         )}
         {rows.length > 0 ? (
@@ -321,7 +370,7 @@ export default function Recent({
               <Spin />
             ) : !success.length ? (
               '暂无可核实的数据'
-            ) : items.length || owner ? (
+            ) : filtered ? (
               '没有匹配的事项'
             ) : (
               '已读取的项目近 3 天没有新建事项'

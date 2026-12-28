@@ -216,3 +216,46 @@ def test_runtime_failover_only_on_transient_errors(ledger, code, expected):
             ask(data.revision)
         assert calls == ["model-a"]
     assert "fake-key" not in directory.view().model_dump_json()
+
+
+def test_ask_rejects_mismatched_issue_scope_before_classification(ledger, item, monkeypatch):
+    from backend.assistant import ModelGateway
+
+    with TestClient(create_app(ledger.cfg, ledger.db), base_url="http://localhost/api/v1/") as c:
+        headers = {"X-Seal-Client": "workspace"}
+        endpoint = f"runs/{item.run_id}/ask"
+        key = item.key.lower()
+        answer = c.post(endpoint, json={"question": f"请看{key}的情况"}, headers=headers).json()
+        assert [f["key"] for f in answer["evidence"]] == [item.key]
+        monkeypatch.setattr(ModelGateway, "classify", lambda *_: pytest.fail("wrong scope"))
+        for question in ("查一下mex-123的进展", f"{key} 和 MEX-42", f"{key} 和 FEL2WD-44 的情况"):
+            for path in ("routing/question", endpoint):
+                response = c.post(path, json={"question": question}, headers=headers)
+                assert response.status_code == 422
+                assert "项目" in response.text or "分开提问" in response.text
+
+
+def test_today_needs_a_snapshot_covering_today(ledger, directory):
+    day = datetime.now(ledger.cfg.tz).date()
+    for offset in (0, 1):
+        start = day - timedelta(days=offset)
+        body = request(ledger.cfg)
+        body.input = Query(start=start, through=start)
+        rid = ledger.command("start", "window-" + str(offset), body).run_id
+        worker = Worker(ledger)
+        while worker.tick():
+            pass
+        q = Question(question="今天新增了什么？")
+        if not offset:
+            result = routed_answer(directory, directory.read(), ledger, rid, q)
+            assert "今天截至" in result.answer and len(result.evidence) == 5
+        else:
+            with pytest.raises(Problem, match="未覆盖今天"):
+                routed_answer(directory, directory.read(), ledger, rid, q)
+
+
+def test_empty_cancelled_query_cannot_be_reported_as_zero(ledger, directory):
+    rid = ledger.command("start", "cancelled-run", request(ledger.cfg)).run_id
+    ledger.command("cancel", "cancel-query", rid=rid)
+    with pytest.raises(Problem, match="没有可核实的数据"):
+        routed_answer(directory, directory.read(), ledger, rid, Question(question="汇总项目进展"))

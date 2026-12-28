@@ -10,7 +10,7 @@ from pydantic import Field, StringConstraints, model_validator
 from sqlalchemy import select
 
 from .assistant import ModelGateway
-from .contracts import Closed, Item, Problem
+from .contracts import Closed, Fact, Item, Problem
 from .database import IssueFlow, Observation, Run
 from .ledger import item_view, utc
 from .preferences import Directory, ModelId
@@ -57,6 +57,13 @@ class FlowChoice(Closed):
     reason: str = ""
 
 
+class PendingFlow(Closed):
+    id: str
+    purpose: str
+    updated: datetime
+    same_facts: bool
+
+
 class FlowOptions(Closed):
     item: Item
     complete: bool
@@ -64,6 +71,7 @@ class FlowOptions(Closed):
     revision: int
     choices: list[FlowChoice]
     context: dict[str, str]
+    pending: PendingFlow | None = None
 
 
 class FlowStart(Closed):
@@ -268,6 +276,22 @@ def status(row):
     return "UNKNOWN" if row.state in ACTIVE and time.time() - row.updated > 150 else row.state
 
 
+def related(scope, item):
+    # A new observation gets its own evidence ID even when the upstream issue is unchanged.
+    return (
+        select(IssueFlow, Observation)
+        .join(Observation, IssueFlow.evidence == Observation.evidence)
+        .join(Run, Run.id == Observation.run)
+        .where(
+            IssueFlow.scope == scope.namespace,
+            Run.scope == scope.namespace,
+            Observation.case == item.case_id,
+            IssueFlow.state.not_in(ENDED),
+            (~IssueFlow.state.in_(ACTIVE)) | (IssueFlow.updated > time.time() - 150),
+        )
+    )
+
+
 def view(s, scope, row):
     item, complete = source(s, scope, row.evidence)
     d = row.document
@@ -319,6 +343,19 @@ class Workflows:
             item, complete = source(s, scope, evidence)
             data = self.directory.read(s)
             engines, _ = choices(self.cfg, data, scope.project)
+            prior = s.execute(
+                related(scope, item).order_by(IssueFlow.updated.desc(), IssueFlow.id).limit(1)
+            ).first()
+            pending = None
+            if prior:
+                row, observation = prior
+                pending = PendingFlow(
+                    id=row.id,
+                    purpose=GOALS[row.request["goal"]],
+                    updated=utc(row.updated),
+                    same_facts=Fact.model_validate(observation.snapshot)
+                    == Fact.model_validate(item.model_dump()),
+                )
             return FlowOptions(
                 item=item,
                 complete=complete,
@@ -326,6 +363,7 @@ class Workflows:
                 revision=data.revision,
                 choices=engines,
                 context=context(item),
+                pending=pending,
             )
 
     def history(self, scope):
@@ -378,16 +416,7 @@ class Workflows:
             if not complete:
                 raise Problem(409, "请先完成本次查询，再基于完整的采集结果发起处理")
             m = resolve(self.cfg, self.directory.read(s), scope.project, body)
-            if s.scalar(
-                select(IssueFlow.id)
-                .where(
-                    IssueFlow.scope == scope.namespace,
-                    IssueFlow.evidence == body.evidence,
-                    IssueFlow.state.in_(ACTIVE),
-                    IssueFlow.updated > time.time() - 150,
-                )
-                .limit(1)
-            ):
+            if s.scalar(related(scope, item).where(IssueFlow.state.in_(ACTIVE)).limit(1)):
                 raise Problem(409, "此事项正在生成建议，请查看处理记录")
             facts, gaps = outline(item, body.goal)
             now = time.time()
@@ -462,7 +491,7 @@ class Workflows:
             row = self.find(s, scope, fid, True)
             if status(row) != "RUNNING":
                 return
-            if self.directory.read(s).revision != body.revision:
+            if not self.directory.matches(scope, body.revision, s):
                 change(row, "FAILED", error="配置已变更，未采用模型结果")
             elif result == "REVIEW":
                 change(row, result, "draft", draft=draft)

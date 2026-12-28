@@ -1,6 +1,8 @@
 # Seal · 个人工作台
 
-**v0.10.0 · 多项目 Jira 工作台**　[Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
+**v0.10.1 · 多项目 Jira 工作台**　[整体设计复盘与能力清单](docs/design-review-0.10.md) · [Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
+
+**查询和续办**　在「问 Seal」中核对项目与快照。工作台处理单条 Jira 后，重新打开台账优先显示最近 50 条记录中的最新非单项查询。对同一 Jira 再次点击「处理」，可在核验字段一致时继续上次的未完成记录。配置变更后，已有消息 ID 的飞书未知结果仍可在当前授权范围内只读对账。
 
 在 Mac 上运行 [Seal.command](scripts/Seal.command) 可将 main 分支下载到 `~/Project/FDE/DD/SealCode`，并在以后的启动中检查更新。前端已经构建好。首次运行前请停止旧版服务。脚本会从同级的 `Seal0.8.0` 目录导入 `.env` 和 `.data`。后续运行只更新代码和依赖。
 

@@ -962,6 +962,58 @@ footer {
 .messages h2 {
   margin: 12px 0 7px;
 }
+.ask-projects {
+  display: grid;
+  gap: 6px;
+}
+.ask-projects button,
+.ask-scope > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.ask-projects button,
+.ask-scope select {
+  background: #f6f7fb;
+  color: #34405d;
+  border-radius: 10px;
+  padding: 12px;
+  text-align: left;
+  border: 0;
+  cursor: pointer;
+}
+.ask-projects button:hover {
+  color: var(--brand);
+  background: #eeefff;
+}
+.ask-scope {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.ask-scope .link {
+  flex: none;
+}
+.ask-scope select {
+  width: 100%;
+  padding: 9px;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.ask-scope small,
+.ask-citation {
+  display: block;
+  font-size: 12px;
+  color: #65728a;
+  overflow-wrap: anywhere;
+  max-height: 54px;
+  overflow: auto;
+}
 .suggestions {
   flex-wrap: wrap;
 }

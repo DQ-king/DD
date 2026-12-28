@@ -63,6 +63,31 @@
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
+.recent-filters,
+.recent-recovery {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+.recent-filters {
+  margin: 0 20px 15px;
+  font-size: 13px;
+  color: #525f7b;
+}
+.recent-filters span {
+  max-width: 72%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.recent-recovery {
+  margin-top: 6px;
+}
+.recent-recovery .link {
+  color: #81460d;
+  font-weight: 600;
+}
 .recent-row {
   display: grid;
   grid-template-columns: 1.25fr minmax(0, 3.6fr) 1.35fr 1fr 1.2fr 1.1fr;

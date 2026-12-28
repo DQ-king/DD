@@ -447,7 +447,11 @@ class Studio:
 
     def check_business(self, s, scope, row, run, node, recheck=False):
         catalog = self.directory.read(s)
-        if row.config != catalog.revision:
+        # A read-back of an already recorded message cannot send. Revalidate the
+        # current scope, recipient, approval and dispatch even after unrelated edits.
+        if row.config != catalog.revision and not (
+            recheck and node.kind == "feishu" and run.steps[node.id].message_id
+        ):
             raise Problem(409, "项目配置已改变，请重新发起")
         step = run.steps[node.id]
         if not step.simulated:
@@ -691,7 +695,7 @@ class Studio:
                     record.state = result
                     record.message_id = step.message_id
                     record.updated = time.time()
-            elif self.directory.read(s).revision != row.config:
+            elif not self.directory.matches(scope, row.config, s):
                 value, result = "配置已改变，未采用本次结果", "FAILED"
             if result == "DONE" and node.kind == "draft":
                 value = assemble(graph, run.steps, value)

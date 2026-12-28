@@ -78,12 +78,20 @@ test('项目成员工作台跨项目加载，筛选、搜索与失败隔离', as
   await expect(page.locator('a.recent-row')).toHaveCount(1)
   await expect(page.locator('a.recent-row')).toHaveAttribute('href', /FEL2WD-123/)
   expect(calls.sort()).toEqual(Object.keys(projects).sort())
+  await page.getByRole('button', { name: '重试失败项目' }).click()
+  await expect.poll(() => calls.length).toBe(4)
+  expect(calls[3]).toBe('AUH')
+  await expect(page.getByRole('alert')).toContainText('阿布扎比')
+  await page.getByLabel('搜索近期 Jira').fill('不存在的关键词')
+  await expect(page.locator('.empty')).toContainText('没有匹配')
+  await page.getByRole('button', { name: '清除筛选' }).click()
+  await expect(page.locator('a.recent-row')).toHaveCount(2)
   await page.getByRole('button', { name: '刷新', exact: true }).click()
-  await expect.poll(() => calls.length).toBe(6)
+  await expect.poll(() => calls.length).toBe(7)
   await page.goto('/?project=MEX')
   await expect(filter).toHaveValue('MEX')
   await expect(page.locator('a.recent-row')).toHaveCount(1)
-  expect(calls.slice(6)).toEqual(['MEX'])
+  expect(calls.slice(7)).toEqual(['MEX'])
 })
 
 test('从全部项目处理其他项目的单条事项，已转派时不进入流程', async ({ page }) => {
@@ -186,4 +194,63 @@ test('从全部项目处理其他项目的单条事项，已转派时不进入�
   await expect(page).toHaveURL(/project=MEX&view=flow&evidence=test-evidence/)
   await expect(page.locator('.wf-title')).toContainText('MEX-22')
   expect(started).toBe(2)
+})
+
+test('多项目问答明确选项目，单条核验不覆盖项目查询，切换快照保留回答来源', async ({ page }) => {
+  let latest = ''
+  await page.route('**/api/v1/capabilities*', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({
+      json: {
+        ...(await response.json()),
+        jira_home: true,
+        projects: { FEL2WD: '英国 POF', MEX: '墨西哥' },
+      },
+    })
+  })
+  await page.route('**/api/v1/recent/*', (route) =>
+    route.fulfill({ status: 403, json: { message: '测试环境' } }),
+  )
+  await page.route('**/api/v1/runs?project=FEL2WD', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const full = data.find((r: { complete: boolean }) => r.complete)
+    if (!full) return route.fulfill({ response })
+    latest = full.run_id
+    await route.fulfill({
+      json: [
+        {
+          ...full,
+          run_id: 'new-evidence',
+          counts: { distinct: 1 },
+          input: { ...full.input, issue_key: 'FEL2WD-444' },
+        },
+        full,
+      ],
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: '问 Seal', exact: true }).click()
+  await expect(page.getByLabel('继续提问')).toHaveCount(0)
+  await page.getByRole('button', { name: '英国 POF · FEL2WD' }).click()
+  const snapshots = page.getByLabel('选择问答快照')
+  await expect(snapshots).toBeVisible()
+  await expect(snapshots).toHaveValue(latest)
+  await page.getByRole('button', { name: '汇总项目进展' }).click()
+  await expect(page.locator('.reply')).toContainText('本次查询共')
+  await snapshots.selectOption('new-evidence')
+  await expect(page.locator('.ask-scope')).toContainText('仅此一项 · FEL2WD-444')
+  await expect(page.locator('.ask-citation')).not.toContainText('FEL2WD-444')
+  await page.getByLabel('继续提问').fill('看一下 MEX-1 的进展')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(page.locator('.messages .error')).toContainText('切换到对应项目')
+  await page.setViewportSize({ width: 320, height: 736 })
+  const panel = page.locator('.chat .ant-drawer-body')
+  expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '打开菜单' }).click()
+  await page.getByRole('button', { name: '运行记录' }).click()
+  await expect(page).toHaveURL(/view=history/)
+  await page.reload()
+  await expect(page.locator('.runlist')).toContainText('单项核验 · FEL2WD-444')
 })

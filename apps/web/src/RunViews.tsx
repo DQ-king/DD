@@ -196,7 +196,9 @@ export function HistoryView({ store, cfg, show }: { store: Store; cfg: Config; s
                 {states[r.status]} · {r.counts.distinct} 项
               </span>
               <small>
-                {r.input.from} 至 {r.input.through}
+                {r.input.issue_key
+                  ? '单项核验 · ' + r.input.issue_key
+                  : r.input.from + ' 至 ' + r.input.through}
               </small>
             </button>
           ))}

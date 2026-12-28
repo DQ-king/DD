@@ -1,6 +1,7 @@
 """A bounded read-only capability. Model output selects a filter, never an action."""
 
 import re
+from datetime import datetime
 from typing import Literal
 
 import httpx
@@ -13,6 +14,17 @@ from .settings import Settings
 
 TASKS = ("jira.collect", "jira.ask")
 Intent = Literal["overview", "urgent", "todo", "doing", "done", "today", "bug", "unsupported"]
+WRITE_REQUEST = re.compile("修改|合并|删除|分派|分配给|发给|更改|创建工单|关单")
+ISSUE_KEY = re.compile(r"(?<![A-Z0-9_])[A-Z][A-Z0-9_]{1,23}-[0-9]{1,24}(?![A-Z0-9_])")
+
+
+def question_key(project: str, question: str):
+    keys = set(ISSUE_KEY.findall(question.upper()))
+    if any(not key.startswith(project + "-") for key in keys):
+        raise Problem(422, f"本次仅分析 {project} 的台账，请切换到对应项目后提问。")
+    if len(keys) > 1:
+        raise Problem(422, "每次只支持核对一个 Jira 编号，请分开提问。")
+    return next(iter(keys), None)
 
 
 class Choice(BaseModel):
@@ -45,7 +57,7 @@ class ModelGateway:
         text = request.question.strip()
         if request.model not in self.available():
             raise Problem(403, "未授权的模型出口")
-        if not text or re.search(r"修改|合并|删除|分派|分配给|发给|更改|创建工单|关单", text):
+        if not text or WRITE_REQUEST.search(text):
             self.usage = (0, 0)
             return "unsupported"
         if request.model == "local":
@@ -165,10 +177,14 @@ def answer(ledger: Ledger, gateway: ModelGateway, rid: str, q: Question):
     run = ledger.snapshot(rid)
     if run.status in ("RUNNING", "QUEUED"):
         raise Problem(409, "请等本次查询结束后再提问")
+    if not run.complete and not run.counts.distinct:
+        raise Problem(409, "这次查询没有可核实的数据，请先重新查询或选择其他快照。")
     cfg = ledger.cfg
     terms = q.question.strip()
     person = next((p for p in cfg.people.values() if p in terms), None)
-    key = re.search(re.escape(cfg.project) + r"-\d+", terms.upper())
+    key = question_key(cfg.project, terms)
+    if key and run.input.issue_key and run.input.issue_key != key:
+        raise Problem(422, f"当前仅核验了 {run.input.issue_key}，请更换查询范围。")
     intent = gateway.classify(q)
     limit = max(1, run.counts.distinct)
     data = ledger.items(rid, 0, limit)
@@ -179,13 +195,9 @@ def answer(ledger: Ledger, gateway: ModelGateway, rid: str, q: Question):
     if person:
         rows = [x for x in rows if x.assignee == person]
     if key:
-        rows = [x for x in rows if x.key == key[0]]
-    label = (person + " · " if person else "") + (key[0] + " · " if key else "")
-    if (
-        intent == "unsupported"
-        and (person or key)
-        and not re.search("修改|合并|删除|分派|发给|分配给", terms)
-    ):
+        rows = [x for x in rows if x.key == key]
+    label = (person + " · " if person else "") + (key + " · " if key else "")
+    if intent == "unsupported" and (person or key) and not WRITE_REQUEST.search(terms):
         intent = "overview"
     categories = {"todo": "待处理", "doing": "进行中", "done": "已完成"}
     if intent == "unsupported":
@@ -204,12 +216,12 @@ def answer(ledger: Ledger, gateway: ModelGateway, rid: str, q: Question):
             title = "高优先级"
             rows = [x for x in rows if x.rank == "high"]
         elif intent == "today":
-            title = "查询当日新增"
-            rows = [
-                x
-                for x in rows
-                if x.created_at.astimezone(cfg.tz).date() == run.cutoff.astimezone(cfg.tz).date()
-            ]
+            today = datetime.now(cfg.tz).date()
+            cutoff = run.cutoff.astimezone(cfg.tz)
+            if cutoff.date() != today or not run.input.start <= today <= run.input.through:
+                raise Problem(422, "这份快照未覆盖今天，请新建包含今天的查询。")
+            title = f"今天截至 {cutoff:%H:%M} 新增"
+            rows = [x for x in rows if x.created_at.astimezone(cfg.tz).date() == today]
         else:
             title = "缺陷"
             rows = [x for x in rows if x.type.lower() in ("bug", "缺陷")]

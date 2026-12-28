@@ -438,7 +438,7 @@ function Launch({
         onClick={() => (pick.recipient ? ask(true) : start())}
       >
         <Play size={15} />
-        开始处理
+        {opts.pending ? '新建处理记录' : '开始处理'}
       </button>
       <Modal
         title="确认模型接收范围"
@@ -610,7 +610,7 @@ export default function WorkflowPage({
   const filtered = items.filter((it) =>
     (it.key + ' ' + it.title + ' ' + it.assignee).toLowerCase().includes(term.toLowerCase()),
   )
-  const existing = heads.find((h) => h.evidence === item?.evidence_ref && !ended(h))
+  const existing = opts?.pending
   return (
     <div className="wf">
       <div className="wf-row wf-between wf-toolbar">
@@ -682,12 +682,23 @@ export default function WorkflowPage({
             </div>
           )}
           {!flow && existing && (
-            <div className="wf-row wf-resume">
-              这条事项有未结束的「{existing.purpose}」记录
-              <button className="link" disabled={busy} onClick={() => switchTo(existing.id, true)}>
-                继续处理
-                <ArrowRight size={14} />
-              </button>
+            <div className={'wf-row wf-resume' + (existing.same_facts ? '' : ' changed')}>
+              <span>
+                上次「{existing.purpose}」尚未完成 ·{' '}
+                {dateOf(existing.updated, cfg.timezone, 'MM-DD HH:mm')}
+                {!existing.same_facts &&
+                  '。两次快照内容不同，建议按当前快照重新处理。旧记录保留在「处理记录」。'}
+              </span>
+              {existing.same_facts && (
+                <button
+                  className="link"
+                  disabled={busy}
+                  onClick={() => switchTo(existing.id, true)}
+                >
+                  继续处理
+                  <ArrowRight size={14} />
+                </button>
+              )}
             </div>
           )}
           <Graph flow={flow} current={node} select={select} />

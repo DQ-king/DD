@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .assistant import TASKS
+from .assistant import TASKS, question_key
 from .connections import CheckRequest, CheckResult, ConnectionOverview, Connections
 from .contracts import (
     TERMINAL,
@@ -108,7 +108,7 @@ def create_app(
             thread.join(timeout=3)
         db.engine.dispose()
 
-    app = FastAPI(title="Seal", version="0.10.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Seal", version="0.10.1", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.ledger = ledger
     app.state.pilot_scope = (
         scoped(cfg, directory.read().project(cfg.project)).namespace if pilot else None
@@ -341,6 +341,7 @@ def create_app(
 
     @app.post("/api/v1/routing/question")
     def preview_question(body: Question, project: str = cfg.project) -> Decision:
+        question_key(project, body.question)
         return decide(cfg, directory.read(), project, task_for(body.question), body.model)
 
     @app.get("/api/v1/runs")

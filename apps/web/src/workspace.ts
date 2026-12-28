@@ -29,7 +29,10 @@ export function useWorkspace() {
         if (disposed) return
         setCfg(config)
         setRuns(history)
-        if (history[0]) choose(history[0])
+        // Opening a card creates an evidence snapshot. Keep the last project query
+        // as the default ledger, including any incomplete run that needs attention.
+        const initial = history.find((entry) => !entry.input.issue_key) ?? history[0]
+        if (initial) choose(initial)
         else setLoading(false)
       })
       .catch((e) => !disposed && setError(reason(e)))

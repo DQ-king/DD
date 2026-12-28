@@ -1000,6 +1000,7 @@ export interface components {
             context: {
                 [key: string]: string;
             };
+            pending?: components["schemas"]["PendingFlow"] | null;
         };
         /** FlowStart */
         FlowStart: {
@@ -1269,6 +1270,20 @@ export interface components {
              * @default intent-1
              */
             version: string;
+        };
+        /** PendingFlow */
+        PendingFlow: {
+            /** Id */
+            id: string;
+            /** Purpose */
+            purpose: string;
+            /**
+             * Updated
+             * Format: date-time
+             */
+            updated: string;
+            /** Same Facts */
+            same_facts: boolean;
         };
         /** PilotReport */
         PilotReport: {

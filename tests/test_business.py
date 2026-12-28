@@ -389,3 +389,23 @@ def test_confirmed_model_sees_only_allowed_context(delivery, ledger, item):
     assert sent == [r.steps["plan"].fields]
     assert set(sent[0]) == {"类型", "状态分类", "优先级", "目标", "分析重点", "MR 状态"}
     assert sent[0]["MR 状态"] == "opened" and sent[0]["分析重点"] == "梳理进度"
+
+
+def test_unknown_readback_after_catalog_edit_rechecks_policy_and_never_resends(live):
+    st, remote, body = live
+    before = command(st, ready(st, body), "approval", "approve")
+    remote.reply_chat = "oc_other"
+    run = execute(st, before, "feishu", "send")
+    assert run.state == "UNKNOWN" and run.steps["feishu"].message_id
+    data = st.directory.read()
+    data.paused_connections = ["feishu"]
+    data = st.directory.save(data)
+    remote.reply_chat = st.cfg.feishu_chat_id
+    with pytest.raises(Problem, match="暂停"):
+        command(st, run, "feishu", "reconcile")
+    data.paused_connections = []
+    st.directory.save(data)
+    with pytest.raises(Problem):
+        command(st, run, "feishu", "send")
+    assert execute(st, run, "feishu", "reconcile").state == "SAVED"
+    assert len(remote.messages) == 1

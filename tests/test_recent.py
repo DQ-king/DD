@@ -205,8 +205,9 @@ def real_board(ledger, tmp_path, *, team=False):
 
 
 @pytest.mark.parametrize("team", [False, True])
-def test_project_board_to_ledger_flow_and_live_workflow(ledger, tmp_path, team):
+def test_project_board_to_ledger_flow_and_live_workflow(ledger, tmp_path, team, monkeypatch):
     from backend import business
+    from backend.assistant import ModelGateway
     from backend.graph import Graph
     from backend.preferences import scoped
     from backend.sources import JiraCloudSource
@@ -333,6 +334,20 @@ def test_project_board_to_ledger_flow_and_live_workflow(ledger, tmp_path, team):
         assert studio.read(scope, instance.id).steps["jira"].status == "DONE"
         assert calls == ["/rest/api/2/search", "/rest/api/2/search", "/rest/api/2/issue/TEST-9"]
 
+        ask = f"runs/{rid}/ask"
+        wrong = client.post(ask, params=params, json={"question": "TEST-3 进展如何"})
+        assert wrong.status_code == 422 and "仅核验了 TEST-9" in wrong.text
+        revision = d.read().revision
+
+        def refresh_during_classification(*_):
+            d.refresh_roster(revision, TeamSite(scenario="missing").transport)
+            return "overview"
+
+        monkeypatch.setattr(ModelGateway, "classify", refresh_during_classification)
+        stale = client.post(ask, params=params, json={"question": "汇总项目进展"})
+        assert d.read().revision == revision
+        assert stale.status_code == 409 and "TEST-9" not in stale.text
+
 
 def test_membership_changed_during_board_read_and_empty_config(ledger, tmp_path):
     d = real_board(ledger, tmp_path)
@@ -392,3 +407,23 @@ def test_large_group_same_names_and_missing_group_permissions(ledger, tmp_path):
 
     result = read_recent(d, "FEL2WD", now=NOW, transport=httpx.MockTransport(respond))
     assert {i.account for i in result.items} == {"user2", "long-account-1"}
+
+
+def test_refresh_does_not_orphan_running_member_query(ledger, tmp_path):
+    from backend.ledger import Ledger
+    from backend.preferences import scoped
+    from tests.test_configuration import request
+
+    d = real_board(ledger, tmp_path)
+    revision = d.read().revision
+    scope = scoped(d.cfg, d.read().project("TEST"))
+    book = Ledger(ledger.db, scope, d.guard_query)
+    body = request(scope).model_copy(update={"scope": "TEST"})
+    rid = book.command("start", "scope-refresh", body).run_id
+    site = TeamSite(scenario="missing")
+    with pytest.raises(Problem, match="查询运行"):
+        d.refresh_roster(revision, site.transport)
+    assert d.matches(scope, revision)
+    book.command("cancel", "cancel-query", rid=rid)
+    d.refresh_roster(revision, site.transport)
+    assert d.read().revision == revision and not d.matches(scope, revision)
