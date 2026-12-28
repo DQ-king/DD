@@ -427,3 +427,54 @@ def test_refresh_does_not_orphan_running_member_query(ledger, tmp_path):
     book.command("cancel", "cancel-query", rid=rid)
     d.refresh_roster(revision, site.transport)
     assert d.read().revision == revision and not d.matches(scope, revision)
+
+
+def test_board_custom_creation_dates_and_dst(ledger, monkeypatch):
+    from functools import partial
+
+    d = ready(ledger, allowed_jira_projects=["FEL2WD", "TEST"])
+    d.cfg._jira_zone = ZoneInfo("Asia/Shanghai")
+    calls = []
+
+    def respond(req):
+        calls.append(req.url.params["jql"])
+        items = []
+        for i, stamp in enumerate(
+            [
+                "2025-03-29T23:59:59Z",
+                "2025-03-30T00:00:00Z",
+                "2025-03-30T22:59:59Z",
+                "2025-03-30T23:00:00Z",
+            ],
+            1,
+        ):
+            row = issue(i, created=stamp, assignee={"name": "example"})
+            row["fields"]["issuetype"]["id"] = "1"
+            items.append(row)
+        return httpx.Response(200, json={"startAt": 0, "total": 4, "issues": items})
+
+    monkeypatch.setattr(
+        "backend.api.read_recent",
+        partial(read_recent, now=NOW, transport=httpx.MockTransport(respond)),
+    )
+    with TestClient(create_app(d.cfg, d.db), base_url="http://localhost") as c:
+        c.auth = ("seal", KEY)
+        path = "/api/v1/recent/TEST?"
+        for bad in [
+            "from=2025-03-30",
+            "through=2025-03-30",
+            "from=2025-04-01&through=2025-03-30",
+            "from=2025-01-01&through=2026-01-02",
+            "from=2026-12-28&through=2026-12-29",
+        ]:
+            assert c.get(path + bad).status_code == 422
+        assert not calls
+        reply = c.get(path + "from=2025-03-30&through=2025-03-30")
+        assert reply.status_code == 200, reply.text
+        assert [row["key"] for row in reply.json()["items"]] == ["TEST-3", "TEST-2"]
+        assert reply.json()["through"] == reply.json()["start"] == "2025-03-30"
+        assert 'created >= "2025-03-30 08:00" AND created < "2025-03-31 07:00"' in calls[0]
+        assert c.get(path + "from=2025-01-01&through=2026-01-01").status_code == 200
+        assert c.get(path).json()["start"] == "2026-12-26"
+        with d.db.session() as s:
+            assert not s.scalar(select(Run.id))

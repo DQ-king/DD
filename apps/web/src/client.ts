@@ -12,6 +12,9 @@ export type JiraEdit = Schema['JiraEdit']
 export type JiraPreview = Schema['JiraPreview']
 export type JiraResult = Schema['JiraResult']
 const issuePath = (key: string) => '/jira/issues/' + encodeURIComponent(key)
+export type Range = Pick<Schema['Query'], 'from' | 'through'>
+const dateQuery = (range: Range) =>
+  '?' + new URLSearchParams({ from: range.from, through: range.through })
 export type RecentResult = Schema['RecentResult']
 export type InboxResult = Schema['Inbox']
 export type Fact = Omit<Schema['RecentItem'], 'account'>
@@ -90,9 +93,9 @@ function post<T>(path: string, body?: unknown, key?: string, target = project) {
   )
 }
 export const client = {
-  fixes: (days: number, signal: AbortSignal) =>
+  fixes: (days: number, signal: AbortSignal, range?: Range) =>
     api<RecentResult>(
-      '/jira/fixes?days=' + days,
+      '/jira/fixes' + (range ? dateQuery(range) : '?days=' + days),
       { signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]) },
       'FEL2WD',
     ),
@@ -138,8 +141,8 @@ export const client = {
   beginFlow: (body: FlowStart, key: string) => post<Flow>('/flows', body, key),
   advanceFlow: (id: string, body: FlowTransition) =>
     post<Flow>('/flows/' + encodeURIComponent(id) + '/advance', body),
-  recent: (key: string, signal: AbortSignal) =>
-    api<RecentResult>('/recent/' + encodeURIComponent(key), {
+  recent: (key: string, signal: AbortSignal, range?: Range) =>
+    api<RecentResult>('/recent/' + encodeURIComponent(key) + (range ? dateQuery(range) : ''), {
       signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
     }),
   local: () => api<LocalView>('/local'),

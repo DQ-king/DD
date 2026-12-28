@@ -1,6 +1,6 @@
 # Seal · 个人工作台
 
-**v0.12.0 · Jira 处理与 Fix 统计**　[操作说明](docs/jira-desk.md) · [项目摘要](docs/seal-context.md) · [整体设计复盘与能力清单](docs/design-review-0.10.md) · [Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
+**v0.12.1 · Jira 处理与日期筛选**　[操作说明](docs/jira-desk.md) · [项目摘要](docs/seal-context.md) · [整体设计复盘与能力清单](docs/design-review-0.10.md) · [Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
 
 **[Jira 工作台](http://127.0.0.1:3000/)**　点击标题查看描述，或直接输入完整 Jira 编号。英国 POF 可在「本机配置 → Jira」启用逐次确认的评论、分配、创建关联 Fix、设置版本和状态流转。切换到「FMS Fix」按更新时间和版本查看关联任务。写入默认关闭，DONE 始终只读。
 
@@ -12,7 +12,7 @@
 
 **使用 Gemini**　在本机打开 [Gemini 配置](http://127.0.0.1:3000/?view=connections&setup=gemini)，启用模型服务并保存 [Google AI Studio API Key](https://aistudio.google.com/apikey)。读取模型目录，选好默认型号后再次保存。在配置中心按项目授权、按任务设置路由。已有的首选与备用模型保持不变。[配置与验证方法](docs/connections.md#gemini)
 
-接通 Jira 后，[工作台](http://127.0.0.1:3000/)默认汇总全部已配置项目近三个自然日的新建事项。每个项目只统计已配置且获授权的成员，支持按项目、负责人和状态筛选。点击「处理」可重新核验单条 Jira，进入手动处理、Seal 辅助或工作流。未接入 Jira 的演示环境保留 7 天模拟数据。
+接通 Jira 后，[工作台](http://127.0.0.1:3000/)默认汇总全部已配置项目近三个自然日的新建事项。点击「近 3 天」可换成今天、近 7 天、近 30 天或自定义起止日期。每个项目只统计已配置且获授权的成员。在事项列表或收藏页点击日期可以重新查询，也可以沿用工作台选定的日期。点击「处理」可重新核验单条 Jira，进入手动处理、Seal 辅助或工作流。未接入 Jira 的演示环境保留 7 天模拟数据。
 
 在[项目管理](http://127.0.0.1:3000/?view=connections&setup=projects)添加项目时，本机 Jira 接入默认选中 FMS 组的全部活跃成员。可在[人员管理](http://127.0.0.1:3000/?view=connections&setup=people)调整。详见[名单与升级说明](docs/upgrade.md#默认工作台)。
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import dayjs from 'dayjs'
+import { DateFields, dateProblem, recentDates, savedRange } from './Dates'
 import { Modal, Select } from 'antd'
 import { ShieldCheck, ChevronRight, History } from 'lucide-react'
 import { active, dateOf, states, reason, type Config } from './client'
@@ -18,35 +18,32 @@ export function QueryModal({
   success: () => void
 }) {
   const minimum = cfg.first_day ?? undefined
-  const since = (n: number) => {
-    const day = dayjs(cfg.today)
-      .subtract(n - 1, 'day')
-      .format('YYYY-MM-DD')
-    return minimum && day < minimum ? minimum : day
-  }
-  const [from, setFrom] = useState(since(7))
-  const [through, setThrough] = useState(cfg.today)
-  const [kinds, setKinds] = useState<string[]>([])
-  const [owners, setOwners] = useState<string[]>([])
+  const board = cfg.jira_home ? savedRange(cfg.today) : undefined
+  const inherit =
+    board && (!minimum || board.through >= minimum)
+      ? { from: minimum && board.from < minimum ? minimum : board.from, through: board.through }
+      : undefined
+  const input = store.run?.input
+  const [range, change] = useState(
+    input
+      ? { from: input.from, through: input.through }
+      : inherit || recentDates(cfg.today, 3, minimum),
+  )
+  const [kinds, setKinds] = useState<string[]>(input?.kinds || [])
+  const [owners, setOwners] = useState<string[]>(input?.issue_key ? [] : input?.assignees || [])
   const [error, setError] = useState('')
   const options = (m: Record<string, string>) =>
     Object.entries(m).map(([value, label]) => ({ value, label }))
   async function send() {
     setError('')
-    if (
-      !from ||
-      !through ||
-      through < from ||
-      through > cfg.today ||
-      dayjs(through).diff(dayjs(from), 'day') > 365
-    ) {
-      setError('请选择截至今天、最多 366 天的有效范围')
+    const problem = dateProblem(range, cfg.today, minimum)
+    if (problem) {
+      setError(problem)
       return
     }
     try {
       await store.submit('start', {
-        from,
-        through,
+        ...range,
         ...(kinds.length ? { kinds } : {}),
         ...(owners.length ? { assignees: owners } : {}),
       })
@@ -61,42 +58,19 @@ export function QueryModal({
         <p className="soft">
           <ShieldCheck size={17} /> {cfg.project_name} · {cfg.project} · {cfg.source_name} · 只读
         </p>
-        <div className="form-title">
-          创建日期 <span className="muted">含起止日 · {cfg.timezone}</span>
-        </div>
-        <div className="shortcuts">
-          {[1, 7, 30].map((n) => (
-            <button
-              key={n}
-              className={'btn ' + (from === since(n) && through === cfg.today ? 'selected' : '')}
-              onClick={() => {
-                setFrom(since(n))
-                setThrough(cfg.today)
-              }}
-            >
-              {n === 1 ? '今天' : '近 ' + n + ' 天'}
-            </button>
-          ))}
-        </div>
-        <div className="dates">
-          <input
-            type="date"
-            min={minimum}
-            max={cfg.today}
-            aria-label="开始日期"
-            value={from}
-            onChange={(e) => setFrom(e.target.value)}
-          />{' '}
-          至{' '}
-          <input
-            type="date"
-            min={minimum}
-            max={cfg.today}
-            aria-label="结束日期"
-            value={through}
-            onChange={(e) => setThrough(e.target.value)}
-          />
-        </div>
+        <DateFields
+          cfg={cfg}
+          minimum={minimum}
+          range={range}
+          change={(value) => {
+            setError('')
+            change(value)
+          }}
+          inherit={inherit}
+        />
+        {input?.issue_key && (
+          <p className="muted">当前为单项核验。新查询按日期与下方筛选条件读取整个项目。</p>
+        )}
         <label>
           事项类型
           <Select

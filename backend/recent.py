@@ -64,7 +64,23 @@ class RecentSource(JiraCloudSource):
         raise ReadFailure("超过单项目查询页数上限，无法确认完整结果")
 
 
-def read_recent(directory: Directory, key: str, *, now=None, transport=None):
+def date_range(today: date, start: date | None, through: date | None, days: int):
+    """Dates are inclusive in the configured project timezone."""
+    if start is None and through is None:
+        return (today - timedelta(days=days - 1) if days else date(1970, 1, 1)), today
+    if (
+        not start
+        or not through
+        or not date(1970, 1, 1) <= start <= through <= today
+        or (through - start).days > 365
+    ):
+        raise Problem(422, "请选择完整的起止日期，不能晚于今天，最多 366 天。")
+    return start, through
+
+
+def read_recent(
+    directory: Directory, key: str, *, start=None, through=None, now=None, transport=None
+):
     def current():
         data = directory.read()
         project = data.project(key)
@@ -82,12 +98,12 @@ def read_recent(directory: Directory, key: str, *, now=None, transport=None):
 
     now = (now or datetime.now(cfg.tz)).astimezone(cfg.tz)
     today = now.date()
-    start = today - timedelta(days=2)
+    start, through = date_range(today, start, through, 3)
     if cfg._pilot_from:
         start = max(start, cfg._pilot_from)
-    if start > today:
-        raise Problem(403, "尚未到达项目采集起始日")
-    query = Query(start=start, through=today)
+    if start > through:
+        raise Problem(403, f"所选日期早于项目采集起始日 {cfg._pilot_from}")
+    query = Query(start=start, through=through)
     validate_scope(query, cfg)
     try:
         items = RecentSource(cfg, transport).read(query, now, guard)
@@ -95,5 +111,5 @@ def read_recent(directory: Directory, key: str, *, now=None, transport=None):
         raise Problem(502, exc.reason) from None
     guard()
     return RecentResult(
-        project=key, start=start, through=today, cutoff=now, people=cfg.people, items=items
+        project=key, start=start, through=through, cutoff=now, people=cfg.people, items=items
     )

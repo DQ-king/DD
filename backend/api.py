@@ -3,7 +3,7 @@ import json
 import secrets
 import threading
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -111,7 +111,7 @@ def create_app(
             thread.join(timeout=3)
         db.engine.dispose()
 
-    app = FastAPI(title="Seal", version="0.12.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Seal", version="0.12.1", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.ledger = ledger
     app.state.pilot_scope = (
         scoped(cfg, directory.read().project(cfg.project)).namespace if pilot else None
@@ -280,9 +280,13 @@ def create_app(
     approvals = JiraApprovals()
 
     @app.get("/api/v1/jira/fixes")
-    def fix_board(days: Annotated[int, Param(ge=0, le=365)] = 90) -> RecentResult:
+    def fix_board(
+        days: Annotated[int | None, Param(ge=0, le=365)] = None,
+        start: Annotated[date | None, Param(alias="from")] = None,
+        through: date | None = None,
+    ) -> RecentResult:
         with open_desk(directory, "FEL2WD") as desk:
-            return desk.fixes(days)
+            return desk.fixes(days, start, through)
 
     @app.get("/api/v1/jira/issues/{key}")
     def jira_detail(project: str, key: str) -> JiraDetail:
@@ -310,8 +314,12 @@ def create_app(
             return approvals.reconcile(desk, key)
 
     @app.get("/api/v1/recent/{key}")
-    def recent(key: str) -> RecentResult:
-        return read_recent(directory, key)
+    def recent(
+        key: str,
+        start: Annotated[date | None, Param(alias="from")] = None,
+        through: date | None = None,
+    ) -> RecentResult:
+        return read_recent(directory, key, start=start, through=through)
 
     @app.get("/api/v1/connections")
     def connection_status() -> ConnectionOverview:

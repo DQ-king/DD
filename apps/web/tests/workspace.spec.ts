@@ -134,6 +134,8 @@ test('新增项目、成员和模型，移动端回读与切换', async ({ page 
   await page.waitForURL(/project=MEX/)
   await expect(page.getByText('还没有查询记录')).toBeVisible()
   await button('查询 Jira').click()
+  await expect(button('近 3 天')).toHaveAttribute('aria-pressed', 'true')
+  await button('近 7 天').click()
   await button('开始查询').click()
   await expect(page.locator('.stat.all b')).toHaveText('24')
   await expect(page.locator('.row .key').first()).toContainText('MEX-')

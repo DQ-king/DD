@@ -15,7 +15,7 @@ from .contracts import Closed, Problem
 from .database import JiraChange
 from .domain import ReadFailure
 from .preferences import board_allowed, scoped
-from .recent import RecentItem, RecentResult
+from .recent import RecentItem, RecentResult, date_range
 from .roster import PROJECT
 from .sources import JiraCloudSource
 
@@ -279,12 +279,14 @@ class Desk:
             return JiraChoices(transitions=valid, gates={k: GATES[v] for k, v in valid.items()})
         raise Problem(422, "操作与事项不匹配。")
 
-    def fixes(self, days):
+    def fixes(self, days=None, start=None, through=None):
         if not self.pilot or not self.fix_people:
             raise Problem(403, "请核对 FEL2WD 的 FMS 映射、项目授权和共同成员。")
         cfg = self.cfg
         now = datetime.now(cfg.tz)
-        start = now.date() - timedelta(days=days - 1) if days else datetime(1970, 1, 1).date()
+        if days is not None and (start or through):
+            raise Problem(422, "更新时间只能选一种范围。")
+        start, through = date_range(now.date(), start, through, 90 if days is None else days)
         people = ",".join(f'"{a}"' for a in sorted(self.fix_people))
         owner = "assignee in (" + people + ")"
         if cfg.uses_fms:
@@ -293,7 +295,15 @@ class Desk:
                 group = f'({group} OR assignee = "{cfg.jira_account}")'
             owner = group if len(people) > 4000 else owner + " AND " + group
         kind = self.fix_kind()
-        since = f' AND updated >= "-{days + 2}d"' if days else ""
+        # Widen Jira date literals (account timezone), then trim in the business timezone.
+        since = (
+            ""
+            if days == 0
+            else (
+                f' AND updated >= "{start - timedelta(days=2)}"'
+                f' AND updated < "{through + timedelta(days=3)}"'
+            )
+        )
         params = {
             "fields": FIELDS,
             "maxResults": cfg.page_size,
@@ -316,7 +326,11 @@ class Desk:
             stamp = datetime.fromisoformat(f["updated"])
             if not stamp.tzinfo:
                 raise ValueError
-            if not origins or stamp.astimezone(cfg.tz).date() < start:
+            if (
+                not origins
+                or not start <= stamp.astimezone(cfg.tz).date() <= through
+                or stamp > now
+            ):
                 return None
             row = source._row(issue, kind, who, f["issuetype"]["name"], self.fix_people[who])
             return RecentItem(
@@ -342,7 +356,7 @@ class Desk:
                 return RecentResult(
                     project=PROJECT,
                     start=start,
-                    through=now.date(),
+                    through=through,
                     cutoff=now,
                     people=self.fix_people,
                     items=sorted(rows.values(), key=lambda i: i.updated_at, reverse=True),

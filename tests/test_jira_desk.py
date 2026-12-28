@@ -419,3 +419,28 @@ def test_configured_fms_project_narrows_fix_members(desk):
     d.save(data)
     assert not c.get("/api/v1/jira/fixes").json()["items"]
     assert c.get(path(FIX)).status_code == 403
+
+
+def test_fix_dates_filter_by_last_update_not_creation(desk):
+    c, site, _ = desk
+    for i, stamp in enumerate(
+        [
+            "2025-06-01T22:59:59Z",
+            "2025-06-01T23:00:00Z",
+            "2025-06-02T22:59:59Z",
+            "2025-06-02T23:00:00Z",
+        ]
+    ):
+        key = f"FMS-{i + 1}"
+        row = site.items[key] = issue(key)
+        row["fields"].update(issuelinks=[link(SRC)], updated=stamp, created="2024-01-01T00:00:00Z")
+    url = "/api/v1/jira/fixes?from=2025-06-02&through=2025-06-02"
+    assert c.get(url + "&days=0").status_code == 422
+    assert c.get("/api/v1/jira/fixes?from=2025-06-02").status_code == 422
+    assert not site.queries
+    result = c.get(url)
+    assert result.status_code == 200, result.text
+    assert [r["key"] for r in result.json()["items"]] == ["FMS-3", "FMS-2"]
+    assert 'updated >= "2025-05-31"' in site.queries[0]
+    assert 'updated < "2025-06-05"' in site.queries[0]
+    assert not site.writes

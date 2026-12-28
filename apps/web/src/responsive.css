@@ -57,12 +57,6 @@
   footer {
     padding-inline: 18px;
   }
-  .context {
-    left: 108px;
-  }
-  .results:has(.count) .context {
-    left: 144px;
-  }
   .welcome {
     padding-left: 30px;
   }
@@ -112,9 +106,6 @@
   .profile {
     padding-inline: 5px;
   }
-  .context {
-    gap: 6px;
-  }
 }
 @media (max-width: 900px) {
   main {
@@ -156,8 +147,7 @@
   }
   .grid.header,
   .grid time,
-  .grid .owner,
-  .context .link {
+  .grid .owner {
     display: none;
   }
   .row,
@@ -209,9 +199,6 @@
   .toolbar {
     min-height: 62px;
     padding-inline: 16px;
-  }
-  .context {
-    height: 62px;
   }
   .stat {
     padding: 13px;
@@ -323,16 +310,6 @@
     display: block;
     padding-block: 15px 9px;
   }
-  .context {
-    height: 55px;
-    left: 100px;
-  }
-  .results:has(.count) .context {
-    left: 134px;
-  }
-  .context .link {
-    display: flex;
-  }
   .tools {
     margin-top: 15px;
     gap: 9px;
@@ -362,9 +339,6 @@
     padding: 6px 4px;
     font-size: 13px;
   }
-  .shortcuts {
-    gap: 6px;
-  }
   .dates {
     gap: 6px;
   }
@@ -373,9 +347,6 @@
   }
 }
 @media (max-width: 375px) {
-  .context .link {
-    display: none;
-  }
   .row {
     column-gap: 6px;
   }

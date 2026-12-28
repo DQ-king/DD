@@ -126,7 +126,6 @@ footer,
 .soft,
 .actions,
 .dates,
-.shortcuts,
 .density,
 .facts dd,
 .history h2,
@@ -547,17 +546,6 @@ header {
 }
 .results {
   position: relative;
-}
-.context {
-  position: absolute;
-  top: 0;
-  left: 123px;
-  height: 72px;
-  gap: 15px;
-}
-
-.results:has(.count) .context {
-  left: 155px;
 }
 .context .link {
   font-family: inherit;

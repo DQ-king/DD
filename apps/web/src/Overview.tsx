@@ -159,7 +159,10 @@ export function Overview({
               onClick={() => change(status === category ? 'all' : status)}
               title={
                 labels[status] +
-                (updated ? '，按更新日统计（最近七天）\n' : '，按创建日统计\n') +
+                (updated ? '，按更新日统计' : '，按创建日统计') +
+                '，趋势显示所选范围的最后 ' +
+                len +
+                ' 天\n' +
                 days.map((d, i) => d + '  ' + values[i] + ' 项').join('\n')
               }
             >

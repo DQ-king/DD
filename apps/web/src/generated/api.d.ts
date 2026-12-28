@@ -3014,7 +3014,9 @@ export interface operations {
     fix_board_api_v1_jira_fixes_get: {
         parameters: {
             query?: {
-                days?: number;
+                days?: number | null;
+                from?: string | null;
+                through?: string | null;
             };
             header?: never;
             path?: never;
@@ -3218,7 +3220,10 @@ export interface operations {
     };
     recent_api_v1_recent__key__get: {
         parameters: {
-            query?: never;
+            query?: {
+                from?: string | null;
+                through?: string | null;
+            };
             header?: never;
             path: {
                 key: string;

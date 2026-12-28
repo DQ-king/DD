@@ -35,6 +35,7 @@ import { WorkInbox } from './WorkInbox'
 import './style.css'
 import './responsive.css'
 import './center.css'
+import { dateLabel, withBoardDates } from './Dates'
 
 const Recent = lazy(() => import('./Recent'))
 const Assistant = lazy(() => import('./Assistant').then((m) => ({ default: m.Assistant })))
@@ -126,7 +127,7 @@ function App() {
   const query = () => setModal('query')
   const ask = (text: string) => {
     if (tab === 'home' && cfg?.jira_home && filter !== '*' && filter !== cfg.project) {
-      location.assign('/?project=' + encodeURIComponent(filter) + '&setup=ask')
+      location.assign(withBoardDates('/?project=' + encodeURIComponent(filter) + '&setup=ask'))
       return
     }
     setPrompt(text)
@@ -142,7 +143,7 @@ function App() {
       filter !== cfg.project &&
       view !== 'home'
     ) {
-      location.assign('/?project=' + encodeURIComponent(filter) + '&view=' + view)
+      location.assign(withBoardDates('/?project=' + encodeURIComponent(filter) + '&view=' + view))
       return
     }
     if (view === tab && view === 'flow' && !item) {
@@ -274,7 +275,7 @@ function App() {
                         }
                       : undefined
                   }
-                  href={'/?project=' + key + (tab !== 'home' ? '&view=' + tab : '')}
+                  href={withBoardDates('/?project=' + key + (tab !== 'home' ? '&view=' + tab : ''))}
                 >
                   {name} · {key} {key === selected && <Check size={15} />}
                 </a>
@@ -587,21 +588,29 @@ function App() {
             ) : (
               <>
                 <section className="results">
-                  <div className="context">
+                  <div className="context ledger-range">
+                    <button
+                      className="btn"
+                      onClick={query}
+                      aria-label="修改查询日期"
+                      title="按创建日期重新查询 Jira"
+                    >
+                      <CalendarDays size={15} />
+                      {run ? dateLabel(run.input) : '选择日期'}
+                      <ChevronDown size={14} />
+                    </button>
                     <span className="source">
                       <i />
                       {source} · 只读
                     </span>
+                    <span className="ledger-zone">{cfg.timezone}</span>
                     <button
-                      className="link"
+                      className="link ledger-history"
                       onClick={() => go('history')}
                       title={'查询截止 ' + status + ' · ' + cfg.timezone}
                     >
-                      {!current ? '历史查询 · ' : ''}
-                      {run
-                        ? run.input.from.slice(5) + ' 至 ' + run.input.through.slice(5)
-                        : '尚未查询'}
-                      <ChevronDown size={14} />
+                      <History size={15} />
+                      {!current ? '历史查询' : '查询历史'}
                     </button>
                   </div>
                   {error ? (
@@ -655,7 +664,10 @@ function App() {
             chooseProject={board && filter === '*' && Object.keys(cfg.projects).length > 1}
             onProject={(key) => {
               if (key === cfg.project) selectProject(key)
-              else location.assign('/?project=' + encodeURIComponent(key) + '&setup=ask')
+              else
+                location.assign(
+                  withBoardDates('/?project=' + encodeURIComponent(key) + '&setup=ask'),
+                )
             }}
             start={prompt}
             close={close}
@@ -753,7 +765,8 @@ function App() {
             <h3>1　查询 Jira</h3>
             <p>
               接入 Jira 后，首页默认展示所有已配置项目近 3
-              天新建、由各项目已选成员负责的事项。可直接点击「处理」核验并开始跟进。进入「事项列表」可按台账的日期、类型和负责人另行查询。
+              天新建、由各项目已选成员负责的事项。点击日期可重选起止日。FMS Fix
+              按更新时间统计。事项列表显示单项目快照，点击日期可沿用工作台范围或重新查询。
               {cfg.source === 'fixture'
                 ? '当前使用按查询日生成的近 7 天示例，未连接真实 Jira。'
                 : ''}

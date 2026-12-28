@@ -10,6 +10,7 @@ import {
 import { Spin } from 'antd'
 import { client, dateOf, reason, type Config, type RecentResult } from './client'
 import { Overview } from './Overview'
+import { BoardDates, dateLabel, savedRange, withBoardDates } from './Dates'
 import { labels, Priority, Status, type Category } from './Issues'
 import './recent.css'
 import { JiraDrawer } from './JiraDrawer'
@@ -30,12 +31,20 @@ export default function Recent({
   configure: () => void
   connections: () => void
 }) {
-  const [showFix, setFix] = useState(false)
-  const [days, setDays] = useState(90)
+  const [showFix, setFix] = useState(
+    () => new URLSearchParams(location.search).get('board') === 'fix',
+  )
+  const [created, setCreated] = useState(() => savedRange(cfg.today))
+  const [updated, setUpdated] = useState(() => savedRange(cfg.today, true))
+  const [unlimited, setUnlimited] = useState(
+    () => !updated && new URLSearchParams(location.search).get('fixDays') === '0',
+  )
   const [version, setVersion] = useState('')
   const [opened, open] = useState<{ project: string; key: string }>()
   const canFix = cfg.fix_board && (filter === '*' || filter === 'FEL2WD')
   const fix = canFix && showFix
+  const days = fix && unlimited ? 0 : 90
+  const period = fix ? updated : created
   const [results, setResults] = useState<Record<string, Result>>({})
   const [refresh, reload] = useState(0)
   const [retry, retryFailed] = useState(0)
@@ -51,7 +60,13 @@ export default function Recent({
     search('')
     change('all')
   }
-  useEffect(clearFilters, [filter, fix, days])
+  useEffect(clearFilters, [filter, fix])
+  useEffect(() => {
+    const url = new URL(location.href)
+    if (fix) url.searchParams.set('board', 'fix')
+    else url.searchParams.delete('board')
+    history.replaceState(history.state, '', url)
+  }, [fix])
   useEffect(() => {
     if (!canFix) setFix(false)
     open(undefined)
@@ -63,7 +78,7 @@ export default function Recent({
       current.current?.abort()
       current.current = null
     }
-  }, [filter, refresh, fix, days])
+  }, [filter, refresh, fix, days, period])
   async function processItem(item: RecentResult['items'][number] & { project: string }) {
     const result = results[item.project]
     if (!result || !('items' in result) || current.current) return
@@ -75,7 +90,7 @@ export default function Recent({
       const evidence = await client.prepareRecent(result, item, operation.signal)
       if (operation.signal.aborted) return
       const params = new URLSearchParams({ project: item.project, view: 'flow', evidence })
-      location.assign('/?' + params)
+      location.assign(withBoardDates('/?' + params))
     } catch (e) {
       if (operation.signal.aborted) return
       setProblem(item.key + ' · ' + reason(e))
@@ -89,7 +104,7 @@ export default function Recent({
   useEffect(() => {
     cache.current = {}
     setResults({})
-  }, [keys, refresh, fix, days])
+  }, [keys, refresh, fix, days, period])
   useEffect(() => {
     const controller = new AbortController()
     const queue = (fix ? ['FEL2WD'] : filter === '*' ? keys : [filter]).filter(
@@ -100,7 +115,9 @@ export default function Recent({
         const key = queue.shift()
         if (!key) return
         const result = await (
-          fix ? client.fixes(days, controller.signal) : client.recent(key, controller.signal)
+          fix
+            ? client.fixes(days, controller.signal, period)
+            : client.recent(key, controller.signal, period)
         ).catch((e) => ({ error: reason(e) }))
         if (!controller.signal.aborted) {
           cache.current[key] = result
@@ -115,15 +132,16 @@ export default function Recent({
       window.clearTimeout(start)
       controller.abort()
     }
-  }, [keys, refresh, filter, retry, fix, days])
+  }, [keys, refresh, filter, retry, fix, days, period])
   useEffect(() => {
     jump(0)
-  }, [filter, category, term, refresh, owner, version, days, fix])
+  }, [filter, category, term, refresh, owner, version, days, fix, period])
   const visible = fix ? ['FEL2WD'] : filter === '*' ? keys : [filter]
   const success = visible.flatMap((k) => {
     const r = results[k]
     return r && 'items' in r ? [r] : []
   })
+  const limited = period && success.filter((r) => r.start > period.from)
   const people = new Map<string, string>()
   for (const result of success) {
     for (const [account, name] of Object.entries(result.people)) people.set(account, name)
@@ -213,8 +231,11 @@ export default function Recent({
           summary: (
             <p>
               {fix
-                ? '英国 POF · ' + (days ? '近 ' + days + ' 天更新' : '全部更新') + '的 Fix'
-                : '近 3 天新建'}{' '}
+                ? '英国 POF · ' +
+                  (period ? '指定日期更新的 Fix' : days ? '近 90 天更新的 Fix' : '全部 Fix')
+                : period
+                  ? '指定日期新建'
+                  : '近 3 天新建'}{' '}
               · {owner ? people.get(owner) || '已选成员' : '已配置的项目成员'}
               <br />
               <span role="status">
@@ -272,44 +293,43 @@ export default function Recent({
               {fix ? '关联 Fix' : '近期 Jira'} {success.length > 0 && <span>{rows.length}</span>}
             </h2>
             <small>
-              {range &&
-                (!fix || !!days) &&
-                range.input.from.slice(5) + ' 至 ' + range.input.through.slice(5) + ' · '}
+              {range && !period && (!fix || !!days) && dateLabel(range.input) + ' · '}
               {cfg.timezone} · Jira 实况
               {latest && ' · ' + dateOf(latest, cfg.timezone, 'HH:mm') + ' 更新'}
             </small>
           </div>
           <div className="recent-controls">
+            <BoardDates
+              cfg={cfg}
+              fix={fix}
+              range={period}
+              all={fix && unlimited}
+              disabled={!!pending}
+              apply={(r, all) => {
+                if (fix) {
+                  setUpdated(r)
+                  setUnlimited(!!all)
+                } else setCreated(r)
+                reload((n) => n + 1)
+              }}
+            />
             {fix && (
-              <>
-                <select
-                  aria-label="Fix 更新时间"
-                  value={days}
-                  onChange={(e) => setDays(Number(e.target.value))}
-                >
-                  {[30, 90, 365, 0].map((n) => (
-                    <option key={n} value={n}>
-                      {n ? '近 ' + n + ' 天' : '全部时间'}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="筛选 Fix Version"
-                  value={version}
-                  onChange={(e) => setVersion(e.target.value)}
-                >
-                  <option value="">全部 Fix Version</option>
-                  <option value="-">未设置版本</option>
-                  {versions.map((v) => (
-                    <option key={v} value={'=' + v}>
-                      {v}
-                    </option>
-                  ))}
-                  {version.startsWith('=') && !versions.includes(version.slice(1)) && (
-                    <option value={version}>{version.slice(1)} · 暂无</option>
-                  )}
-                </select>
-              </>
+              <select
+                aria-label="筛选 Fix Version"
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+              >
+                <option value="">全部 Fix Version</option>
+                <option value="-">未设置版本</option>
+                {versions.map((v) => (
+                  <option key={v} value={'=' + v}>
+                    {v}
+                  </option>
+                ))}
+                {version.startsWith('=') && !versions.includes(version.slice(1)) && (
+                  <option value={version}>{version.slice(1)} · 暂无</option>
+                )}
+              </select>
             )}
             <select
               aria-label="筛选负责人"
@@ -338,6 +358,11 @@ export default function Recent({
             </button>
           </div>
         </div>
+        {limited && limited.length > 0 && (
+          <div className="recent-filters" role="status">
+            {limited.map((r) => r.project + ' 仅可从 ' + r.start + ' 起查询').join(' · ')}
+          </div>
+        )}
         {filtered && (
           <div className="recent-filters">
             <span>
@@ -477,6 +502,8 @@ export default function Recent({
               '没有匹配的事项'
             ) : fix ? (
               '没有符合条件的关联 Fix'
+            ) : period ? (
+              '所选日期内没有新建事项'
             ) : (
               '已读取的项目近 3 天没有新建事项'
             )}
