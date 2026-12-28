@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import type { Run } from '../src/client'
 
 test('项目成员工作台跨项目加载，筛选、搜索与失败隔离', async ({ page }) => {
   const calls: string[] = []
@@ -197,12 +198,20 @@ test('从全部项目处理其他项目的单条事项，已转派时不进入�
 })
 
 test('多项目问答明确选项目，单条核验不覆盖项目查询，切换快照保留回答来源', async ({ page }) => {
-  let latest = ''
+  // Freeze both mocked responses before rendering. The page can request
+  // history again as the test closes after a reload.
+  const cfg = await (await page.request.get('/api/v1/capabilities')).json()
+  const snapshot = async () => {
+    const rows: Run[] = await (await page.request.get('/api/v1/runs?project=FEL2WD')).json()
+    return rows.find((r) => r.complete)
+  }
+  await expect.poll(snapshot).toBeTruthy()
+  const full = (await snapshot())!
+  const latest = full.run_id
   await page.route('**/api/v1/capabilities*', async (route) => {
-    const response = await route.fetch()
     await route.fulfill({
       json: {
-        ...(await response.json()),
+        ...cfg,
         jira_home: true,
         projects: { FEL2WD: '英国 POF', MEX: '墨西哥' },
       },
@@ -212,11 +221,6 @@ test('多项目问答明确选项目，单条核验不覆盖项目查询，切�
     route.fulfill({ status: 403, json: { message: '测试环境' } }),
   )
   await page.route('**/api/v1/runs?project=FEL2WD', async (route) => {
-    const response = await route.fetch()
-    const data = await response.json()
-    const full = data.find((r: { complete: boolean }) => r.complete)
-    if (!full) return route.fulfill({ response })
-    latest = full.run_id
     await route.fulfill({
       json: [
         {

@@ -91,6 +91,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inbox */
+        get: operations["inbox_api_v1_inbox_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/studio": {
         parameters: {
             query?: never;
@@ -1092,6 +1109,17 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** Inbox */
+        Inbox: {
+            /** Total */
+            total: number;
+            /** Issues */
+            issues: number;
+            /** Attention */
+            attention: number;
+            /** Entries */
+            entries: components["schemas"]["Pending"][];
+        };
         /** Instance */
         Instance: {
             /**
@@ -1270,6 +1298,45 @@ export interface components {
              * @default intent-1
              */
             version: string;
+        };
+        /** Pending */
+        Pending: {
+            /** Project */
+            project: string;
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "flow" | "studio";
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "unknown" | "approval" | "confirm" | "draft";
+            /** Reason */
+            reason: string;
+            /** Action */
+            action: string;
+            /**
+             * Updated
+             * Format: date-time
+             */
+            updated: string;
+            /**
+             * Observed
+             * Format: date-time
+             */
+            observed: string;
+            /** Expires */
+            expires?: string | null;
         };
         /** PendingFlow */
         PendingFlow: {
@@ -2186,6 +2253,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Decision"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inbox_api_v1_inbox_get: {
+        parameters: {
+            query?: {
+                project?: string | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inbox"];
                 };
             };
             /** @description Validation Error */

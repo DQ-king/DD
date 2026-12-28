@@ -152,7 +152,7 @@ function Board({ graph: g, engines, selection, select, edit, walk, frame }: Opti
   const { zoom } = useViewport()
   const [vertical, turn] = useState(false)
   const [moving, move] = useState<{ id: string; p: XYPosition }>()
-  const [over, hover] = useState(-1)
+  const highlighted = useRef<Element[]>([])
   const fit = () => void flow.fitView({ padding: 0.09, maxZoom: 1.1, minZoom: 0.1 })
   useEffect(() => {
     const observer = new ResizeObserver(([e]) => {
@@ -249,7 +249,7 @@ function Board({ graph: g, engines, selection, select, edit, walk, frame }: Opti
     data: {
       index,
       select: edit ? () => selectEdge(index) : undefined,
-      active: over === index || ('edge' in selection && selection.edge === index),
+      active: 'edge' in selection && selection.edge === index,
       taken:
         walk?.steps[a]?.status === 'DONE' &&
         !walk.steps[a].bypass &&
@@ -260,6 +260,20 @@ function Board({ graph: g, engines, selection, select, edit, walk, frame }: Opti
     const matched = (e.target as Element).closest<HTMLElement>('[data-link],.react-flow__edge')
     if (matched?.dataset.link) return Number(matched.dataset.link)
     return matched?.dataset.id ? Number(matched.dataset.id.slice(4)) : -1
+  }
+  // Updating React Flow's edge data during a native drag can replace the
+  // portalled label under the cursor. Keep the target mounted until drop.
+  function highlight(index: number) {
+    for (const el of highlighted.current) el.removeAttribute('data-drop')
+    highlighted.current = []
+    if (index < 0 || !ref.current) return
+    const targets = ref.current.querySelectorAll(
+      `[data-link="${index}"], .react-flow__edge[data-id="line${index}"]`,
+    )
+    for (const el of targets) {
+      el.setAttribute('data-drop', 'true')
+      highlighted.current.push(el)
+    }
   }
   function toGraph(p: XYPosition, id?: string) {
     const shift = offset(id || '')
@@ -273,13 +287,14 @@ function Board({ graph: g, engines, selection, select, edit, walk, frame }: Opti
       onDragOver={(e) => {
         if (edit) {
           e.preventDefault()
-          hover(dropTarget(e))
+          e.dataTransfer.dropEffect = 'copy'
+          highlight(dropTarget(e))
         }
       }}
-      onDragLeave={() => hover(-1)}
+      onDragLeave={() => highlight(-1)}
       onDrop={(e) => {
         e.preventDefault()
-        hover(-1)
+        highlight(-1)
         const k = e.dataTransfer.getData('application/seal-node') as Kind
         if (!edit || !available.includes(k)) return
         const p = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY })

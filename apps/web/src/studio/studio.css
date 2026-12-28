@@ -684,6 +684,11 @@ button.st-listrow:hover {
   width: 23px;
   height: 23px;
 }
+.st-board .react-flow__edge[data-drop] .react-flow__edge-path {
+  stroke: #6560ea !important;
+  stroke-width: 2.6 !important;
+}
+.st-plus[data-drop],
 .st-plus:hover,
 .st-plus.marked {
   background: #6366e7;

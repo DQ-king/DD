@@ -252,6 +252,8 @@ def test_readback_can_only_reconcile(live, error):
 
 
 def test_approval_expires_is_owner_bound_and_restart_requires_new_approval(live):
+    from backend.inbox import read_inbox
+
     st, remote, body = live
     run = ready(st, body)
     with pytest.raises(Problem):
@@ -262,6 +264,7 @@ def test_approval_expires_is_owner_bound_and_restart_requires_new_approval(live)
             **row.steps,
             "approval": {**row.steps["approval"], "expires": "2022-01-01T00:00:00Z"},
         }
+    assert read_inbox(st).entries[0].reason == "需重新审批"
     with pytest.raises(Problem):
         command(st, run, "approval", "approve")
     run = command(st, run, "approval", "renew")
@@ -409,3 +412,34 @@ def test_unknown_readback_after_catalog_edit_rechecks_policy_and_never_resends(l
         command(st, run, "feishu", "send")
     assert execute(st, run, "feishu", "reconcile").state == "SAVED"
     assert len(remote.messages) == 1
+
+
+@pytest.mark.parametrize("has_id", [True, False])
+def test_inbox_approval_and_unknown_delivery_are_read_only(live, has_id):
+    from backend.inbox import read_inbox
+
+    st, remote, body = live
+    run = ready(st, body)
+    pending = read_inbox(st)
+    assert pending.attention == 1 and pending.entries[0].reason == "待审批"
+    assert pending.entries[0].expires
+    approved = command(st, run, "approval", "approve")
+    assert read_inbox(st).entries[0].action == "核对通知"
+    assert read_inbox(Studio(st.directory, st.transport)).entries[0].reason == "需重新审批"
+    assert not remote.messages
+    if has_id:
+        remote.reply_chat = "oc_other"
+    else:
+        remote.error = "timeout"
+    unknown = execute(st, approved, "feishu", "send")
+    assert unknown.state == "UNKNOWN"
+    previous = list(remote.calls)
+    for _ in range(2):
+        result = read_inbox(st)
+        assert result.entries[0].action == ("查看对账" if has_id else "人工核实")
+        assert "om_example" not in result.model_dump_json()
+    assert previous == remote.calls and len(remote.messages) == 1
+    if has_id:
+        remote.reply_chat = st.cfg.feishu_chat_id
+        assert execute(st, unknown, "feishu", "reconcile").state == "SAVED"
+        assert not read_inbox(st).total

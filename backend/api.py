@@ -35,6 +35,7 @@ from .database import Database
 from .evaluation import Evaluations, Options, Trial, TrialHead, TrialRequest, options
 from .flows import Flow, FlowHead, FlowOptions, FlowStart, FlowTransition, Workflows
 from .graph import Rehearsal, Walk, rehearse
+from .inbox import Inbox, read_inbox
 from .ledger import Ledger
 from .local import LocalConfig, register_local
 from .preferences import Catalog, Directory, DirectoryView, Service, scoped
@@ -108,7 +109,7 @@ def create_app(
             thread.join(timeout=3)
         db.engine.dispose()
 
-    app = FastAPI(title="Seal", version="0.10.1", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Seal", version="0.11.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.ledger = ledger
     app.state.pilot_scope = (
         scoped(cfg, directory.read().project(cfg.project)).namespace if pilot else None
@@ -205,6 +206,14 @@ def create_app(
         return Ledger(db, scoped(cfg, current), directory.guard_query)
 
     Context = Annotated[Ledger, Depends(project_ledger)]
+
+    @app.get("/api/v1/inbox")
+    def inbox(
+        project: str | None = None,
+        offset: Annotated[int, Param(ge=0)] = 0,
+        limit: Annotated[int, Param(ge=0, le=100)] = 20,
+    ) -> Inbox:
+        return read_inbox(studio, project, offset, limit)
 
     @app.get("/api/v1/studio")
     def studio_home(ledger: Context) -> StudioHome:

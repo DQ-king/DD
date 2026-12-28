@@ -1,6 +1,8 @@
 # Seal · 个人工作台
 
-**v0.10.1 · 多项目 Jira 工作台**　[整体设计复盘与能力清单](docs/design-review-0.10.md) · [Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
+**v0.11.0 · 多项目工作台与待办**　[整体设计复盘与能力清单](docs/design-review-0.10.md) · [Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
+
+**[待我处理](http://127.0.0.1:3000/?setup=inbox)**　点击工作台右上角的收件箱，可跨项目查看未完成的草稿、待确认的流程、审批和飞书投递异常。待办不限 Jira 创建日期，打开一条记录会回到原来的步骤。详见[操作与实现说明](docs/inbox.md)。
 
 **查询和续办**　在「问 Seal」中核对项目与快照。工作台处理单条 Jira 后，重新打开台账优先显示最近 50 条记录中的最新非单项查询。对同一 Jira 再次点击「处理」，可在核验字段一致时继续上次的未完成记录。配置变更后，已有消息 ID 的飞书未知结果仍可在当前授权范围内只读对账。
 

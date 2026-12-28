@@ -7,6 +7,7 @@ dayjs.extend(tz)
 
 type Schema = components['schemas']
 export type RecentResult = Schema['RecentResult']
+export type InboxResult = Schema['Inbox']
 export type Fact = Omit<Schema['RecentItem'], 'account'>
 export type LocalView = Schema['LocalView']
 export type Config = Schema['Capability']
@@ -38,7 +39,7 @@ type Start = Schema['RunRequest']
 const base = '/api/v1'
 const project = new URLSearchParams(location.search).get('project') || 'FEL2WD'
 const pathFor = (path: string, target = project) =>
-  /^\/(local|connections|settings|recent)(\/|$)/.test(path)
+  /^\/(local|connections|settings|recent|inbox)([/?]|$)/.test(path)
     ? base + path
     : base + path + (path.includes('?') ? '&' : '?') + 'project=' + encodeURIComponent(target)
 export const dateOf = (time: string, zone: string, pattern = 'YYYY-MM-DD') =>
@@ -83,6 +84,13 @@ function post<T>(path: string, body?: unknown, key?: string, target = project) {
   )
 }
 export const client = {
+  inbox: (scope: string, offset: number, limit: number, signal: AbortSignal) => {
+    const params = new URLSearchParams({ offset: String(offset), limit: String(limit) })
+    if (scope !== '*') params.set('project', scope)
+    return api<InboxResult>('/inbox?' + params, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    })
+  },
   studio: () => api<Schema['StudioHome']>('/studio'),
   saveGraph: (body: Schema['SaveDraft']) => post<Schema['Template']>('/studio/drafts', body),
   publishGraph: (id: string, revision: number) =>

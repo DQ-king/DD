@@ -31,6 +31,7 @@ import { Detail, Issues, type Category } from './Issues'
 import { HistoryView, QueryModal, RunBar } from './RunViews'
 import { Overview } from './Overview'
 import { useWorkspace } from './workspace'
+import { WorkInbox } from './WorkInbox'
 import './style.css'
 import './responsive.css'
 import './center.css'
@@ -419,6 +420,7 @@ function App() {
                 <CalendarDays size={15} />
                 {date}
               </span>
+              {home && <WorkInbox cfg={cfg} project={selected} key={selected} />}
               {!board && (
                 <Popover
                   trigger="click"
@@ -775,6 +777,11 @@ function App() {
             <p>
               在列表点击「处理」，选择手动逐步核对或让 Seal 起草。点流程图的节点查看依据和结果。
               通过「事项处理 → 处理记录」继续已提交的步骤。保存只更新本地台账，原事项保持不变。
+            </p>
+            <h3>6　待我处理</h3>
+            <p>
+              工作台右上角的「待我处理」汇总可访问的未完成记录，不限 Jira 创建日期。
+              每次运行只列一条。点击可回到原步骤，审批、发送和对账仍需单独确认。
             </p>
           </div>
         </Modal>

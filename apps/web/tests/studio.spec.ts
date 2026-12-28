@@ -14,7 +14,20 @@ test('拖拽风险检查，切换条件，保存草稿，发布与回看版本',
   await library(page)
   await button(page, '从模板创建 事项跟进').click()
   await page.getByLabel('模板名称').fill('高优排查流程')
-  await page.locator('[data-tool=risk]').dragTo(page.locator('[data-link="2"]'), { steps: 18 })
+  const target = page.locator('[data-link="2"]')
+  // Wait for the canvas to fit, then move inside the drop target before
+  // releasing. Chromium needs a dragover event after entering the link.
+  await target.hover()
+  await page.locator('[data-tool=risk]').hover()
+  const box = await target.boundingBox()
+  if (!box) throw Error('未找到连线插入点')
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.down()
+  await page.mouse.move(x - 2, y, { steps: 20 })
+  await page.mouse.move(x, y, { steps: 3 })
+  await expect(target).toHaveAttribute('data-drop', 'true')
+  await page.mouse.up()
   await expect(page.locator('.st-node')).toHaveCount(6)
   await button(page, '撤销').click()
   await expect(page.locator('.st-node')).toHaveCount(5)

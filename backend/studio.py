@@ -325,17 +325,19 @@ class Studio:
             s, select(StudioRun).where(StudioRun.id == rid, StudioRun.scope == scope.namespace)
         )
 
-    def view(self, s, scope, row):
-        item, _ = source(s, scope, row.evidence)
-        r = self.release(s, scope, row.release)
-        steps = stages(row)
-        stale = any(
+    def needs_approval(self, row, steps):
+        return state(row) == "WAITING" and any(
             v.expires
             and (v.expires.timestamp() <= time.time() or (v.approver and v.session != self.session))
             for v in steps.values()
         )
+
+    def view(self, s, scope, row):
+        item, _ = source(s, scope, row.evidence)
+        r = self.release(s, scope, row.release)
+        steps = stages(row)
         return Instance(
-            needs_approval=stale and state(row) == "WAITING",
+            needs_approval=self.needs_approval(row, steps),
             id=row.id,
             revision=row.revision,
             state=state(row),
