@@ -11,6 +11,7 @@ import httpx
 from pydantic import Field
 from sqlalchemy import select
 
+from .business import repositories
 from .contracts import Closed, Problem
 from .database import JiraChange
 from .domain import ReadFailure
@@ -34,16 +35,21 @@ def digest(*value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def is_task(name):
+    return name.strip().casefold() in {"task", "任务"}
+
+
 def is_fix(name):
-    return re.sub(r"[ _-]", "", name.casefold()) in {"bugfix", "缺陷修复", "问题修复"}
+    return is_task(name) or re.sub(r"[ _-]", "", name.casefold()) in {
+        "bugfix",
+        "缺陷修复",
+        "问题修复",
+    }
 
 
 def fix_allowed(cfg, data):
-    return (
-        cfg.jira_home
-        and cfg.board_config().jira_auth_mode == "bearer"
-        and any(p.key == PROJECT and p.bugfix_key == FIX for p in data.projects)
-        and all(board_allowed(cfg, k) for k in (PROJECT, FIX))
+    return board_allowed(cfg, FIX) and any(
+        p.key != FIX and board_allowed(cfg, p.key) for p in data.projects
     )
 
 
@@ -53,12 +59,14 @@ def numeric(value):
     return str(value)
 
 
-def linked(fields, project):
+def linked(fields, project=None):
     for link in fields["issuelinks"]:
         for side in ("outward", "inward"):
             if side + "Issue" in link:
                 other = link[side + "Issue"]
-                if re.fullmatch(project + "-[0-9]{1,24}", other["key"]):
+                if re.fullmatch(r"[A-Z][A-Z0-9_]{1,23}-[0-9]{1,24}", other["key"]) and (
+                    not project or other["key"].startswith(project + "-")
+                ):
                     yield other, side, link["type"]
 
 
@@ -90,12 +98,17 @@ class JiraDetail(Closed):
     writable: bool
     create_block: str
     pending: str
+    repos: list[str] = Field(default_factory=list)
+    gitlab: bool = False
+    work_item: str = ""
+    account_field: str = "name"
 
 
 class JiraChoices(Closed):
     versions: dict[str, str] = Field(default_factory=dict)
     links: dict[str, str] = Field(default_factory=dict)
     transitions: dict[str, str] = Field(default_factory=dict)
+    status_names: dict[str, str] = Field(default_factory=dict)
     gates: dict[str, str] = Field(default_factory=dict)
     kind: str = ""
     members: dict[str, str] = Field(default_factory=dict)
@@ -107,19 +120,36 @@ class Desk:
         self.client_transport = transport
         self.data = data = directory.read()
         base = directory.cfg
-        self.cfg = cfg = scoped(base, data.project(project))
+        self.project = data.project(project)
+        self.cfg = cfg = scoped(base, self.project)
         if (
             not base.access_key
             or not board_allowed(base, project)
-            or not cfg.people
+            or not cfg.jira_token
             or "jira" in data.paused_connections
         ):
-            raise Problem(403, "请核对 Jira 连接、项目授权和已选成员。")
-        self.pilot = project == PROJECT and fix_allowed(base, data)
-        self.fix_people = dict(cfg.people) if self.pilot else {}
-        if self.pilot and any(p.key == FIX for p in data.projects):
+            raise Problem(403, "请核对 Jira 连接和项目配置。")
+        self.can_fix = board_allowed(base, FIX)
+        self.projects = {p.key for p in data.projects if board_allowed(base, p.key)}
+        self.fix_people = dict(cfg.people)
+        if FIX in self.projects:
             selected = scoped(base, data.project(FIX)).people
-            self.fix_people = {k: v for k, v in cfg.people.items() if k in selected}
+            if cfg.personal:
+                self.fix_people.update(selected)
+            else:
+                self.fix_people = {k: v for k, v in cfg.people.items() if k in selected}
+        self.manual = cfg.personal or (
+            cfg.jira_write_enabled
+            and project == PROJECT
+            and self.can_fix
+            and cfg.jira_auth_mode == "bearer"
+        )
+        self.gitlab = bool(
+            cfg.personal
+            and cfg.gitlab_token
+            and cfg.gitlab_url
+            and "gitlab" not in data.paused_connections
+        )
         dc = cfg.jira_auth_mode == "bearer"
         self.identity = "name" if dc else "accountId"
         token = cfg.jira_token.get_secret_value()
@@ -128,6 +158,7 @@ class Desk:
             transport=transport,
             timeout=cfg.request_timeout_seconds,
             follow_redirects=False,
+            trust_env=False,
             auth=None if dc else (cfg.jira_account, token),
             headers={
                 "Accept": "application/json",
@@ -154,70 +185,141 @@ class Desk:
         me = self.get("myself")
         if (
             me["active"] is not True
-            or not me["name"]
-            or (self.cfg.jira_account and self.cfg.jira_account != me["name"])
+            or not me[self.identity]
+            or (
+                not self.cfg.personal
+                and self.cfg.jira_account
+                and self.cfg.jira_account != me[self.identity]
+            )
         ):
             raise Problem(403, "无法核验当前 Jira 账号。")
-        return me["name"]
+        return me[self.identity]
 
-    def fix_kind(self):
+    def body(self, value):
+        if self.identity == "name":
+            return value
+        return {
+            "type": "doc",
+            "version": 1,
+            "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": line}] if line else []}
+                for line in value.replace("\r\n", "\n").split("\n")
+            ],
+        }
+
+    def fix_types(self):
         data = self.get("project/FMS")
         if data["key"] != FIX:
             raise ValueError
-        valid = [k for k in data["issueTypes"] if k.get("subtask") is False and is_fix(k["name"])]
-        if len(valid) != 1:
-            raise Problem(409, "FMS 未找到唯一的 Bugfix 类型，请核对 Jira 项目设置。")
-        return numeric(valid[0]["id"])
+        return [k for k in data["issueTypes"] if k.get("subtask") is False and is_fix(k["name"])]
+
+    def fix_kind(self):
+        tasks = [numeric(k["id"]) for k in self.fix_types() if is_task(k["name"])]
+        if len(tasks) != 1:
+            raise Problem(
+                409, "FMS 中未找到唯一的 Task（任务）类型，已停止建单。请核对 Jira 项目设置。"
+            )
+        return tasks[0]
 
     def load(self, key):
-        own = re.fullmatch(self.cfg.project + r"-\d{1,24}", key)
-        fix = self.pilot and bool(re.fullmatch(r"FMS-\d{1,24}", key))
-        if not own and not fix:
-            raise Problem(403, "事项不属于已授权项目。")
+        project = key.partition("-")[0]
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]{1,23}-[0-9]{1,24}", key) or not (
+            self.cfg.personal or project == self.project.key or (project == FIX and self.can_fix)
+        ):
+            raise Problem(403, "请先在项目管理中登记来源项目。")
         issue = self.get("issue/" + key, fields=FIELDS + ",description")
         f = issue["fields"]
-        people = self.fix_people if fix else self.cfg.people
-        if (
-            issue["key"] != key
-            or f["project"]["key"] != key.split("-")[0]
-            or (f["assignee"] or {}).get(self.identity) not in people
-            or (
-                not fix
-                and not self.cfg._any_jira_type
-                and str(f["issuetype"]["id"]) not in self.cfg.kinds
-            )
-            or (fix and (not is_fix(f["issuetype"]["name"]) or not any(linked(f, PROJECT))))
-        ):
-            raise Problem(403, "事项已转派或不在当前项目、成员和关联范围内。")
-        # Explicit lookups by number are independent of the automatic collection window.
+        # Dashboard filters apply to the list, never to manual lookups or post-transfer verification.
+        if issue["key"] != key or f["project"]["key"] != project:
+            raise Problem(409, "Jira 返回的编号或项目与请求不一致。")
+        if not self.cfg.personal:
+            people = self.fix_people if project == FIX else self.cfg.people
+            if (
+                (f.get("assignee") or {}).get(self.identity) not in people
+                or (
+                    project == FIX
+                    and self.project.key != FIX
+                    and (not is_fix(f["issuetype"]["name"]) or not any(linked(f, self.project.key)))
+                )
+                or (
+                    project != FIX
+                    and not self.cfg._any_jira_type
+                    and str(f["issuetype"]["id"]) not in self.cfg.kinds
+                )
+            ):
+                raise Problem(403, "事项不在服务端读取范围内。")
         return issue
 
     def slot(self, issue):
         return digest(self.cfg.jira_url.rstrip("/"), numeric(issue["id"]))
 
+    def work_fingerprint(self, issue):
+        return digest(self.slot(issue), "gitlab", self.cfg.gitlab_url.rstrip("/"))
+
     def detail(self, issue):
         f = issue["fields"]
-        fix = self.pilot and f["project"]["key"] == FIX
+        project = f["project"]["key"]
+        fix = project == FIX
         related = {}
-        if self.pilot and "issuelinks" in f:
-            for other, side, kind in linked(f, PROJECT if fix else FIX):
-                related[other["key"]] = kind[side]
-        writable = self.pilot and self.cfg.jira_write_enabled
+        if "issuelinks" in f:
+            for other, side, kind in linked(f):
+                target = other["key"].partition("-")[0]
+                if (
+                    fix and target != FIX and (self.cfg.personal or target == self.project.key)
+                ) or (not fix and self.can_fix and target == FIX):
+                    related[other["key"]] = kind[side]
         block = ""
         if not fix:
-            if "issuelinks" not in f:
+            if not self.can_fix:
+                block = "当前部署未接入 FMS。"
+            elif "issuelinks" not in f:
                 block = "无法核验 Issue Links，已停用创建。"
-            elif f["issuetype"]["name"].casefold() not in {"bug", "defect", "缺陷", "故障", "问题"}:
-                block = "仅现场缺陷可创建 Fix。"
+            elif not self.cfg.personal and f["issuetype"]["name"].casefold() not in {
+                "bug",
+                "defect",
+                "缺陷",
+                "故障",
+                "问题",
+            }:
+                block = "当前服务端仅允许现场缺陷创建 Fix。"
             elif any(
-                is_fix(other.get("fields", {}).get("issuetype", {}).get("name", "Bugfix"))
+                is_fix(other.get("fields", {}).get("issuetype", {}).get("name", "Task"))
                 for other, _, _ in linked(f, FIX)
             ):
                 block = "已有 FMS 关联，请先核对已有 Fix。"
-            elif not self.fix_people:
-                block = "请先配置可分配的 FMS 成员。"
-        with self.directory.db.session() as s:
-            pending = s.scalar(select(JiraChange.action).where(JiraChange.slot == self.slot(issue)))
+        assignee = f.get("assignee") or {}
+        owner = assignee.get(self.identity, "")
+        members = dict(self.fix_people if fix else self.cfg.people)
+        if owner:
+            members.setdefault(owner, assignee.get("displayName") or owner)
+        with self.directory.db.session() as session:
+            pending = session.scalar(
+                select(JiraChange.action).where(JiraChange.slot == self.slot(issue))
+            )
+            previous = session.scalar(
+                select(JiraChange).where(
+                    JiraChange.fingerprint == self.work_fingerprint(issue),
+                    JiraChange.state == "VERIFIED",
+                )
+            )
+        repo_project = self.project
+        if not fix:
+            repo_project = self.data.project(project) if project in self.projects else None
+        elif self.project.key == FIX or not any(
+            k.startswith(self.project.key + "-") for k in related
+        ):
+            source_keys = {
+                k.partition("-")[0] for k in related if k.partition("-")[0] in self.projects
+            }
+            if len(source_keys) == 1:
+                repo_project = self.data.project(next(iter(source_keys)))
+            elif self.project.key != FIX:
+                repo_project = None
+        work_item = ""
+        if previous and self.gitlab:
+            from .gitlab_items import item_url
+
+            work_item = item_url(self, previous.proof)
         return JiraDetail(
             key=issue["key"],
             url=self.cfg.jira_url.rstrip("/") + "/browse/" + issue["key"],
@@ -225,27 +327,31 @@ class Desk:
             description=text_only(f.get("description")).strip(),
             kind=f["issuetype"]["name"],
             status=f["status"]["name"],
-            owner=f["assignee"][self.identity],
-            members=self.fix_people if fix else self.cfg.people,
+            owner=owner,
+            members=members,
+            gitlab=self.gitlab,
+            repos=repositories(self.cfg, repo_project) if repo_project else [],
+            account_field=self.identity,
+            work_item=work_item,
             versions=[v["name"] for v in f.get("fixVersions", [])],
             related=related,
             fix=fix,
             snapshot=digest(self.cfg.namespace, self.data.revision, issue, self.fix_people),
-            writable=writable,
+            writable=self.manual,
             create_block=block,
             pending=pending or "",
         )
 
-    def choices(self, detail, action, actor=None):
+    def choices(self, detail, action):
         if not detail.writable:
-            raise Problem(403, "仅可在本机配置启用英国 POF 的 Jira 写入。")
+            raise Problem(403, "当前服务端为只读部署。")
         if action == "follow":
             return JiraChoices(members=detail.members)
         if action == "create" and not detail.fix:
             if detail.create_block:
                 raise Problem(409, detail.create_block)
-            if (actor or self.actor()) != detail.owner:
-                raise Problem(409, "创建 Fix 前，请先将现场缺陷转给当前 Jira 账号。")
+            if not self.cfg.personal and self.actor() != detail.owner:
+                raise Problem(409, "请先将原单转给当前账号。")
             links = {}
             self.link_names = {}
             for kind in self.get("issueLinkType")["issueLinkTypes"]:
@@ -254,7 +360,7 @@ class Desk:
                     links[numeric(kind["id"]) + "-" + side] = kind[side] + " · " + kind["name"]
             return JiraChoices(kind=self.fix_kind(), links=links, members=self.fix_people)
         if not detail.fix:
-            raise Problem(403, "此操作仅支持已关联的 FMS Bugfix。")
+            raise Problem(422, "请在 FMS 事项中选择版本和状态。")
         if action == "version":
             return JiraChoices(
                 versions={
@@ -265,36 +371,64 @@ class Desk:
             )
         if action == "transition":
             moves = self.get("issue/" + detail.key + "/transitions")["transitions"]
-            valid = {}
+            valid, names, gates = {}, {}, {}
             for move in moves:
                 target = move["to"]
-                name = target["name"].strip().upper()
-                if (
-                    name in GATES
-                    and target["statusCategory"]["key"] in {"new", "indeterminate"}
-                    and name != detail.status.strip().upper()
-                    and sum(m["to"]["name"].strip().upper() == name for m in moves) == 1
+                name = target["name"].strip()
+                number = numeric(move["id"])
+                if not name or number in valid:
+                    raise Problem(409, "无法唯一确认流转，请刷新。")
+                names[number] = name
+                same = sum(m["to"]["name"].strip().casefold() == name.casefold() for m in moves)
+                if not self.cfg.personal and (
+                    same != 1
+                    or name.upper() not in GATES
+                    or target.get("statusCategory", {}).get("key") == "done"
                 ):
-                    valid[numeric(move["id"])] = name
-            return JiraChoices(transitions=valid, gates={k: GATES[v] for k, v in valid.items()})
+                    continue
+                valid[number] = (
+                    name if same == 1 else f"{name} · {move.get('name', '流转')} #{number}"
+                )
+                if target.get("statusCategory", {}).get("key") == "done" or name.upper() == "DONE":
+                    gates[number] = "业务验收已完成，确认由本人将此事项置为完成状态"
+                elif name.upper() in GATES:
+                    gates[number] = GATES[name.upper()]
+            return JiraChoices(transitions=valid, status_names=names, gates=gates)
         raise Problem(422, "操作与事项不匹配。")
 
-    def fixes(self, days=None, start=None, through=None):
-        if not self.pilot or not self.fix_people:
-            raise Problem(403, "请核对 FEL2WD 的 FMS 映射、项目授权和共同成员。")
+    def fixes(self, days=None, start=None, through=None, *, all_projects=False):
+        if not self.can_fix:
+            raise Problem(403, "当前部署未接入 FMS。")
+        data, base = self.data, self.directory.cfg
+        sources = {
+            p.key: scoped(base, p).people
+            for p in data.projects
+            if p.key != FIX
+            and p.key in self.projects
+            and (all_projects or self.project.key in {FIX, p.key})
+        }
+        selected = {a: name for group in sources.values() for a, name in group.items()}
+        if FIX in self.projects:
+            fms = scoped(base, data.project(FIX)).people
+            selected = {a: name for a, name in selected.items() if a in fms}
+        if not selected:
+            raise Problem(403, "请核对来源项目和 FMS 的已选成员。")
         cfg = self.cfg
         now = datetime.now(cfg.tz)
         if days is not None and (start or through):
             raise Problem(422, "更新时间只能选一种范围。")
         start, through = date_range(now.date(), start, through, 90 if days is None else days)
-        people = ",".join(f'"{a}"' for a in sorted(self.fix_people))
+        people = ",".join(f'"{a}"' for a in sorted(selected))
         owner = "assignee in (" + people + ")"
         if cfg.uses_fms:
             group = "assignee in (membersOf(FMS))"
             if cfg._team:
                 group = f'({group} OR assignee = "{cfg.jira_account}")'
             owner = group if len(people) > 4000 else owner + " AND " + group
-        kind = self.fix_kind()
+        types = {numeric(t["id"]) for t in self.fix_types()}
+        if not types:
+            raise Problem(409, "FMS 未找到 Task 或历史 Bugfix 类型。")
+        kind_ids = ",".join(sorted(types))
         # Widen Jira date literals (account timezone), then trim in the business timezone.
         since = (
             ""
@@ -307,7 +441,7 @@ class Desk:
         params = {
             "fields": FIELDS,
             "maxResults": cfg.page_size,
-            "jql": f'project = "FMS" AND issuetype = {kind} AND {owner}{since} ORDER BY id DESC',
+            "jql": f'project = "FMS" AND issuetype in ({kind_ids}) AND {owner}{since} ORDER BY id DESC',
         }
         source = JiraCloudSource(cfg, self.client_transport)
 
@@ -316,13 +450,21 @@ class Desk:
             if (
                 f["project"]["key"] != FIX
                 or not re.fullmatch(r"FMS-\d+", issue["key"])
-                or str(f["issuetype"]["id"]) != kind
+                or str(f["issuetype"]["id"]) not in types
+                or not is_fix(f["issuetype"]["name"])
             ):
                 raise ValueError
-            who = (f["assignee"] or {}).get("name")
-            if who not in self.fix_people:
+            who = (f["assignee"] or {}).get(self.identity)
+            if who not in selected:
                 return None
-            origins = sorted({o["key"] for o, _, _ in linked(f, PROJECT)})
+            origins = sorted(
+                {
+                    o["key"]
+                    for key, group in sources.items()
+                    if who in group
+                    for o, _, _ in linked(f, key)
+                }
+            )
             stamp = datetime.fromisoformat(f["updated"])
             if not stamp.tzinfo:
                 raise ValueError
@@ -332,7 +474,9 @@ class Desk:
                 or stamp > now
             ):
                 return None
-            row = source._row(issue, kind, who, f["issuetype"]["name"], self.fix_people[who])
+            row = source._row(
+                issue, str(f["issuetype"]["id"]), who, f["issuetype"]["name"], selected[who]
+            )
             return RecentItem(
                 **row.fact.model_dump(),
                 account=who,
@@ -346,6 +490,8 @@ class Desk:
         deadline = time.monotonic() + 40
         for _ in range(cfg.max_pages):
             self.guard()
+            if self.identity == "accountId" and cursor:
+                params["nextPageToken"] = cursor
             page = source._page(params, cursor, parse)
             for item in page.rows:
                 if item.key in rows:
@@ -354,11 +500,11 @@ class Desk:
             cursor = page.cursor
             if not cursor:
                 return RecentResult(
-                    project=PROJECT,
+                    project="*" if all_projects else self.project.key,
                     start=start,
                     through=through,
                     cutoff=now,
-                    people=self.fix_people,
+                    people=selected,
                     items=sorted(rows.values(), key=lambda i: i.updated_at, reverse=True),
                 )
             if time.monotonic() > deadline:

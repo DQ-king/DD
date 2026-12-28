@@ -1,4 +1,4 @@
-# Seal 0.10 · 本机安装与英国 POF 接入
+# Seal 0.13 · 本机安装与英国 POF 接入
 
 使用 Git 更新、多项目工作台和模型排查请看 [Mac 更新与工作台指南](upgrade.md)。
 
@@ -21,18 +21,20 @@ uv run start.py
 | 位置 | 要填写的值 | 保存后的行为 |
 | --- | --- | --- |
 | Jira | 打开「英国 POF 团队接入」，输入 Data Center PAT | 核对当前账号、项目浏览权限、类型，预加载 FMS 候选名单 |
-| GitLab | 选择「填入 POF 预设」，输入具有 `read_api` 权限的令牌，核对仓库名单 | 可逐仓验证项目元数据，工作流可读取获授权的 MR |
+| GitLab | 选择「填入 POF 预设」，保存 GitLab Token。读取用 `read_api`，建单通常需要 `api` | 可从 Jira 详情在代码仓创建 Issue，工作流可读取 MR |
 | 飞书 | 自建应用 App ID 和 App Secret | 连接测试只验证应用身份。需要通知时，另行启用发送、设置群名、chat_id 和群白名单。发送仍受工作流审批约束 |
 | OpenAI | 启用模型服务，填 API Key、默认模型 ID | 使用 OpenAI Responses API |
 | [Gemini](connections.md#gemini) | 启用模型服务，保存 Google AI Studio 的 API Key，从目录选择默认模型并再次保存 | 使用 Gemini Developer API，服务地址固定 |
 | Kimi | 启用模型服务，核对 Moonshot 地址，填 Key、模型 ID | 使用 Chat Completions |
 | DSH | 填兼容服务的地址、Key 和模型 ID。本机服务可点「使用本机 8822」 | 仅在已授权回环地址允许 HTTP。远程服务使用 HTTPS |
 
+个人版手动操作的权限跟随 Jira 和 GitLab Token，无需额外开启写入或配置项目白名单。要保持只读，请使用只读账号或令牌。详见[工作台操作指南](jira-desk.md)。
+
 点「保存并应用」。网页会将字段写入本机 `.env` 并自动重载服务。首次保存后用 `seal` 和刚设置的口令登录。Key、令牌和口令在该文件中按明文保存，适合仅本人可读的目录。页面只显示凭据保存状态，留空保留原值，点「移除」后保存可清除。更换服务地址时需更新对应凭据。系统环境变量优先于文件，锁定的字段由启动环境管理。手动编辑文件后需重新启动。曾在聊天中贴出的密钥请先轮换。
 
 ## 项目、人员和模型
 
-1. 进入[项目管理](http://127.0.0.1:3000/?view=connections&setup=projects)。现场项目为 `FEL2WD`，Bugfix 目标为 `FMS`。工作项直接使用代码仓库，默认 `project-code/pof/fms`。若 GitLab 确认该路径是群组，改选具体项目，如 `project-code/pof/fms/task_executor`。归档仓为 `project-hub/pof`。需要模型的项目在此打开「允许使用外部模型」并保存。
+1. 进入[项目管理](http://127.0.0.1:3000/?view=connections&setup=projects)。现场项目为 `FEL2WD`，新 Fix 使用 `FMS` 项目的 Task 类型。工作项直接使用代码仓库，默认 `project-code/pof/fms`。若 GitLab 确认该路径是群组，改选具体项目，如 `project-code/pof/fms/task_executor`。归档仓为 `project-hub/pof`。需要模型的项目在此打开「允许使用外部模型」并保存。
 2. 进入[FMS 人员](http://127.0.0.1:3000/?view=connections&setup=people)，核对名单来源、时间及有指派人员，勾选后补齐角色、GitLab 用户名和飞书 open_id。「全选结果」和「取消勾选」只影响当前筛选范围。首次接入和新增项目默认选择 FMS 全部活跃成员，已保存的自选名单保持不变。保存后按已选成员查询，改变人员范围会切换到对应台账。
 3. 回到本机配置的供应商页，点「从已保存的服务获取模型」可读取模型目录。也可以手填同一供应商的其他授权 ID。到「配置中心 → 模型管理」核对档案，旧档案可点下方已授权的 ID 切换，保留原档案名称、计价和路由引用。
 4. 在「模型路由」配置项目和任务的首选、备用顺序。进入[连接管理中心](http://127.0.0.1:3000/?view=connections)点对应供应商的「测试连接」，核对模型是否在目录中。若需验证生成能力，在「问 Seal」中手动选择该模型，提交一条脱敏问题并确认。也可在「评测中心」对照模型的意图判断。
@@ -56,7 +58,6 @@ SEAL_POF_VERIFY=false
 SEAL_POF_TYPES=[]
 SEAL_GITLAB_URL=https://fde.westwell.cc
 SEAL_GITLAB_TOKEN=
-SEAL_ALLOWED_GITLAB_PROJECTS=["project-code/pof/fms","project-code/pof/fms/task_executor","project-hub/pof"]
 SEAL_FEISHU_APP_ID=
 SEAL_FEISHU_APP_SECRET=
 SEAL_FEISHU_SEND_ENABLED=false

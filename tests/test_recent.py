@@ -131,7 +131,7 @@ def test_team_uses_saved_project_keys_and_rejects_foreign_rows(ledger, tmp_path)
     assert "TEST" not in cfg.allowed_jira_projects
     with pytest.raises(Problem, match="隔离"):
         read_recent(d, "FEL2WD", now=datetime.now(cfg.tz), transport=transport)
-    cfg._dashboard_keys = ["FEL2WD"]
+    cfg._dashboard_keys = []  # A failed login still blocks access.
     with pytest.raises(Problem, match="授权"):
         read_recent(d, "TEST", now=NOW, transport=transport)
 
@@ -176,10 +176,15 @@ def test_board_mode_migrates_placeholder_to_fms_and_preserves_catalog(ledger, tm
 
     value = read_recent(d, "TEST", now=NOW, transport=httpx.MockTransport(respond))
     assert value.items[0].key == "TEST-1"
-    config.apply(LocalEdit(revision=config.revision, changes={"allowed_jira_projects": []}))
-    blocked = Directory(config.activate(), ledger.db)
-    with pytest.raises(Problem, match="授权"):
-        read_recent(blocked, "TEST", now=NOW, transport=httpx.MockTransport(respond))
+    # Legacy local allowlists are configuration history, no longer permission checks.
+    path.write_text(path.read_text() + "SEAL_ALLOWED_JIRA_PROJECTS=[]\n")
+    cfg = LocalConfig(path).boot()
+    preload(cfg, ledger.db, TeamSite().transport)
+    updated = Directory(cfg, ledger.db)
+    assert (
+        read_recent(updated, "TEST", now=NOW, transport=httpx.MockTransport(respond)).items[0].key
+        == "TEST-1"
+    )
 
 
 def real_board(ledger, tmp_path, *, team=False):

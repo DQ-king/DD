@@ -16,6 +16,7 @@ type Action = JiraEdit['action']
 const labels: Record<Action, string> = {
   follow: '评论与分配',
   create: '创建 Fix',
+  gitlab: '建 GitLab 工作项',
   version: '设置版本',
   transition: '流转状态',
 }
@@ -25,7 +26,8 @@ function draft(item: JiraDetail, action: Action): JiraEdit {
     action,
     owner: action === 'follow' ? item.owner : '',
     comment: '',
-    title: action === 'create' ? item.title : '',
+    title: action === 'create' || action === 'gitlab' ? item.title : '',
+    repo: action === 'gitlab' ? item.repos?.[0] || '' : '',
     description: action === 'create' ? '来源 ' + item.key + '\n' + item.description : '',
     link: '',
     version: '',
@@ -40,18 +42,25 @@ function Choices({
   value,
   change,
   placeholder = '请选择',
+  optional = false,
 }: {
   label: string
   options?: Record<string, string>
   value: string
   change: (v: string) => void
   placeholder?: string
+  optional?: boolean
 }) {
   return (
     <label>
       {label}
-      <select aria-label={label} value={value} onChange={(e) => change(e.target.value)} required>
-        <option value="" disabled>
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => change(e.target.value)}
+        required={!optional}
+      >
+        <option value="" disabled={!optional}>
           {Object.keys(options).length ? placeholder : '暂无可选项'}
         </option>
         {Object.entries(options).map(([k, v]) => (
@@ -65,22 +74,59 @@ function Choices({
 }
 
 function EditFields({
+  item,
   choices,
   edit,
   change,
 }: {
+  item: JiraDetail
   choices: JiraChoices
   edit: JiraEdit
   change: (v: Partial<JiraEdit>) => void
 }) {
   const { action } = edit
+  const [custom, setCustom] = useState(false)
   const people = Object.fromEntries(
     Object.entries(choices.members || {}).map(([id, name]) => [id, name + ' · ' + id]),
   )
   return (
     <>
+      {action === 'gitlab' && (
+        <>
+          <label>
+            GitLab 代码仓
+            <input
+              required
+              list="jd-repos"
+              value={edit.repo}
+              placeholder="group/project"
+              maxLength={200}
+              onChange={(e) => change({ repo: e.target.value })}
+            />
+            <datalist id="jd-repos">
+              {item.repos?.map((r) => (
+                <option key={r} value={r} />
+              ))}
+            </datalist>
+          </label>
+          <label>
+            工作项标题
+            <input
+              required
+              value={edit.title}
+              maxLength={252 - item.key.length}
+              onChange={(e) => change({ title: e.target.value })}
+            />
+          </label>
+          <p>
+            在代码仓创建 Issue，标题会加上 [{item.key}]，正文只附 Jira
+            链接。提交前检查目标仓库中已有的同编号标题。
+          </p>
+        </>
+      )}
       {action === 'create' && (
         <>
+          <p className="jd-target">FMS · Task　关联原单 {item.key}</p>
           <label>
             Fix 标题
             <input
@@ -109,12 +155,41 @@ function EditFields({
         </>
       )}
       {(action === 'follow' || action === 'create') && (
-        <Choices
-          label={action === 'create' ? 'Fix 负责人' : '负责人'}
-          options={people}
-          value={edit.owner}
-          change={(owner) => change({ owner })}
-        />
+        <>
+          {custom || !Object.keys(people).length ? (
+            <label>
+              {item.account_field === 'accountId' ? 'Jira accountId' : 'Jira 用户名'}
+              <input
+                value={edit.owner}
+                maxLength={150}
+                required={action === 'create'}
+                placeholder="输入目标账号"
+                onChange={(e) => change({ owner: e.target.value })}
+              />
+            </label>
+          ) : (
+            <Choices
+              label={action === 'create' ? 'Fix 负责人' : '负责人'}
+              options={people}
+              value={edit.owner}
+              optional={action === 'follow'}
+              placeholder={action === 'follow' ? '保留原负责人' : '请选择'}
+              change={(owner) => change({ owner })}
+            />
+          )}
+          {!!Object.keys(people).length && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                setCustom(!custom)
+                change({ owner: custom && action === 'follow' ? item.owner : '' })
+              }}
+            >
+              {custom ? '从项目成员选择' : '手动输入 Jira 账号'}
+            </button>
+          )}
+        </>
       )}
       {action === 'follow' && (
         <label>
@@ -147,7 +222,7 @@ function EditFields({
             value={edit.transition}
             change={(transition) => change({ transition, gate_confirmed: false })}
           />
-          {edit.transition && (
+          {edit.transition && choices.gates?.[edit.transition] && (
             <label className="jd-gate">
               <input
                 type="checkbox"
@@ -158,7 +233,7 @@ function EditFields({
               我已核实，{choices.gates?.[edit.transition]}
             </label>
           )}
-          <p>GitLab 前置条件需手动核实。仅显示目标唯一且符合流程的选项，DONE 只读。</p>
+          <p>流转选项来自 Jira。请核对业务条件，Seal 不会自动完成事项。</p>
         </>
       )}
     </>
@@ -232,7 +307,7 @@ export function JiraDrawer({
     if (!item || busy) return
     clear()
     setEdit(draft(item, action))
-    if (action === 'follow') {
+    if (action === 'follow' || action === 'gitlab') {
       setChoices({ kind: '', members: item.members })
       return
     }
@@ -268,13 +343,16 @@ export function JiraDrawer({
         setItem(undefined)
         reload((n) => n + 1)
         changed()
-        warn(reason(e) + ' 请先核对最新 Jira，勿重复提交。')
+        warn(reason(e) + ' 请先核对远端结果，勿重复提交。')
       } else warn(reason(e))
     } finally {
       setBusy(false)
     }
   }
   const actions: Action[] = item?.fix ? ['follow', 'version', 'transition'] : ['follow', 'create']
+  if (item?.gitlab && !item.work_item) actions.push('gitlab')
+  const writingGitLab = edit?.action === 'gitlab'
+  const confirmLabel = writingGitLab ? '确认写入 GitLab' : '确认写入 Jira'
   return (
     <Drawer
       open
@@ -325,7 +403,11 @@ export function JiraDrawer({
             <div className="jd-meta">
               {item.kind}
               <span>{item.status}</span>
-              {item.members[item.owner]} · {item.owner}
+              {item.owner
+                ? item.members[item.owner] === item.owner
+                  ? item.owner
+                  : item.members[item.owner] + ' · ' + item.owner
+                : '未分配'}
             </div>
             <h2>{item.title}</h2>
             {(item.fix || item.versions.length > 0) && (
@@ -337,6 +419,13 @@ export function JiraDrawer({
             <div className="jd-description" tabIndex={0}>
               {item.description || '暂无描述'}
             </div>
+            {item.work_item && (
+              <p className="jd-actions">
+                <a href={item.work_item} target="_blank" rel="noreferrer">
+                  查看 GitLab 工作项 <ArrowUpRight size={14} />
+                </a>
+              </p>
+            )}
             {Object.keys(item.related).length > 0 && (
               <>
                 <h3>Issue Links</h3>
@@ -353,28 +442,25 @@ export function JiraDrawer({
           </div>
           {item.pending ? (
             <div className="jd-note">
-              上次操作仍在执行或结果未知。请先核验，Seal 不会重发。
+              {item.pending === 'gitlab' ? 'GitLab' : 'Jira'} 操作仍在执行或结果未知。请先核验，Seal
+              不会重发。
               <button className="btn" disabled={busy} onClick={submit}>
                 只读核验
               </button>
             </div>
           ) : !item.writable ? (
-            <p>
-              {project === 'FEL2WD'
-                ? '当前只读。可在本机配置的 Jira 页启用英国 POF 手动写入，需先授权 FEL2WD 和 FMS 并配置关联。'
-                : '此项目仅支持查看。'}
-            </p>
+            <p>此部署仅提供查看功能。</p>
           ) : preview ? (
             <section className="jd-preview">
               <h3 tabIndex={-1} ref={previewTitle}>
                 <ShieldCheck size={17} />
-                确认写入 Jira
+                {confirmLabel}
               </h3>
               {preview.lines.map((line, i) => (
                 <div key={i}>{line}</div>
               ))}
               <p>
-                使用 {preview.actor} 提交 · {new Date(preview.expires * 1000).toLocaleTimeString()}{' '}
+                Jira 账号 {preview.actor} · {new Date(preview.expires * 1000).toLocaleTimeString()}{' '}
                 前有效
               </p>
               <div className="jd-actions">
@@ -382,7 +468,7 @@ export function JiraDrawer({
                   返回编辑
                 </button>
                 <button className="btn primary" disabled={busy} onClick={submit}>
-                  {busy ? '正在写入并核验…' : '确认写入 Jira'}
+                  {busy ? '正在写入并核验…' : confirmLabel}
                 </button>
               </div>
             </section>
@@ -413,6 +499,8 @@ export function JiraDrawer({
                 >
                   <fieldset disabled={busy}>
                     <EditFields
+                      key={edit.action}
+                      item={item}
                       edit={edit}
                       choices={choices}
                       change={(v) => {

@@ -228,6 +228,8 @@ def board_allowed(cfg: Settings, key: str):
     """Caller must resolve the key against the saved catalog first."""
     if not cfg.jira_home:
         return False
+    if cfg.personal:
+        return cfg._dashboard_keys != [] and bool(cfg.jira_token)
     if cfg._team or cfg._board_site:
         return cfg._dashboard_keys is None or key in cfg._dashboard_keys
     if cfg.jira_auth_mode == "bearer" or cfg.allowed_jira_projects:
@@ -254,7 +256,7 @@ def scoped(cfg: Settings, project: Project):
                 "jira_kinds": {} if dynamic else cfg.jira_kinds,
                 "allowed_jira_projects": (
                     cfg.allowed_jira_projects
-                    if primary and not cfg._board_site and cfg.allowed_jira_projects
+                    if primary and not cfg._board_site and project.key in cfg.allowed_jira_projects
                     else [project.key]
                 )
                 if authorized

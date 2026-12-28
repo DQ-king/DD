@@ -1338,6 +1338,10 @@ export interface components {
             transitions?: {
                 [key: string]: string;
             };
+            /** Status Names */
+            status_names?: {
+                [key: string]: string;
+            };
             /** Gates */
             gates?: {
                 [key: string]: string;
@@ -1388,6 +1392,23 @@ export interface components {
             create_block: string;
             /** Pending */
             pending: string;
+            /** Repos */
+            repos?: string[];
+            /**
+             * Gitlab
+             * @default false
+             */
+            gitlab: boolean;
+            /**
+             * Work Item
+             * @default
+             */
+            work_item: string;
+            /**
+             * Account Field
+             * @default name
+             */
+            account_field: string;
         };
         /** JiraEdit */
         JiraEdit: {
@@ -1397,7 +1418,12 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "follow" | "create" | "version" | "transition";
+            action: "follow" | "create" | "version" | "transition" | "gitlab";
+            /**
+             * Repo
+             * @default
+             */
+            repo: string;
             /**
              * Comment
              * @default
@@ -1464,6 +1490,11 @@ export interface components {
              * @default
              */
             target: string;
+            /**
+             * Work Item
+             * @default
+             */
+            work_item: string;
         };
         /** LocalEdit */
         LocalEdit: {
@@ -1490,8 +1521,6 @@ export interface components {
             locked: string[];
             /** Jira Site */
             jira_site: string;
-            /** Jira Limited */
-            jira_limited: boolean;
             /** Managed Jira */
             managed_jira: boolean;
             /** Notice */
@@ -3014,6 +3043,7 @@ export interface operations {
     fix_board_api_v1_jira_fixes_get: {
         parameters: {
             query?: {
+                project?: string;
                 days?: number | null;
                 from?: string | null;
                 through?: string | null;
@@ -3081,7 +3111,7 @@ export interface operations {
         parameters: {
             query: {
                 project: string;
-                action: "follow" | "create" | "version" | "transition";
+                action: "follow" | "create" | "version" | "transition" | "gitlab";
             };
             header?: never;
             path: {

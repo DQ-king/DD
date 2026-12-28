@@ -132,7 +132,8 @@ test('模型接收范围须逐次确认，页面的可用性提示无法绕开�
 
 test('同一 Jira 再查询后仍能继续上次处理，沿用当时快照', async ({ page }) => {
   await page.goto('/')
-  const row = page.locator('.row').first()
+  // Today's simulated creation times shift on the hour. Yesterday's issue has stable facts.
+  const row = page.locator('.row').filter({ hasText: '航班动态看板数据刷新异常' })
   const key = await row.locator('.key').innerText()
   await row.locator('.item-title').click()
   await button(page, '处理此事项').click()

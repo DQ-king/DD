@@ -8,6 +8,7 @@ import secrets
 import tempfile
 import threading
 from pathlib import Path
+from typing import ClassVar
 from urllib.parse import urlsplit
 
 import httpx
@@ -47,13 +48,10 @@ PUBLIC_FIELDS = PROVIDER_FIELDS | {
     "dsh_url",
     "dsh_allow_loopback",
     "jira_board",
-    "jira_write_enabled",
     "pof_team",
     "pof_verify",
     "pof_types",
     "gitlab_url",
-    "allowed_jira_projects",
-    "allowed_gitlab_projects",
     "feishu_send_enabled",
     "feishu_chat_name",
     "feishu_chat_id",
@@ -61,8 +59,6 @@ PUBLIC_FIELDS = PROVIDER_FIELDS | {
 }
 LIST_FIELDS = {
     "pof_types",
-    "allowed_jira_projects",
-    "allowed_gitlab_projects",
     "allowed_feishu_chats",
     "openai_models",
     "gemini_models",
@@ -71,7 +67,6 @@ LIST_FIELDS = {
 }
 BOOL_FIELDS = {
     "jira_board",
-    "jira_write_enabled",
     "pof_team",
     "pof_verify",
     "model_enabled",
@@ -82,6 +77,9 @@ MODEL_ID = re.compile(r"[A-Za-z0-9_./:-]{1,150}")
 
 
 class LocalSettings(Settings):
+    # start.py is a single-owner installation. Keep legacy settings on disk for
+    # catalog identity, but let Jira and GitLab authorize requests themselves.
+    personal: ClassVar[bool] = True
     port: int = Field(3000, ge=1, le=65535)
     jira_board: bool = False
     pof_team: bool = False
@@ -89,7 +87,7 @@ class LocalSettings(Settings):
     pof_types: list[str] = Field(default_factory=list)
 
     def model_post_init(self, context):
-        # An explicitly empty list must remain a denial, including after a restart.
+        # Retain defaults for older configurations without using them as a second permission list.
         if self.pof_team and "gitlab_url" not in self.model_fields_set:
             self.gitlab_url = GITLAB_SITE
         if (
@@ -106,7 +104,6 @@ class LocalView(Closed):
     saved: list[str]
     locked: list[str]
     jira_site: str
-    jira_limited: bool
     managed_jira: bool
     notice: str
 
@@ -132,9 +129,6 @@ def prepare(base: LocalSettings, transport=None):
             raise Problem(422, "自定义 Jira 实例请使用 .env 的 SEAL_MODE=jira 配置。")
         cfg = base.model_copy()
         cfg._board_site = JIRA_SITE
-        cfg._dashboard_keys = (
-            base.allowed_jira_projects if "allowed_jira_projects" in base.model_fields_set else None
-        )
         return cfg
     if base.jira_url and base.jira_url.rstrip("/") != JIRA_SITE:
         raise Problem(422, "团队接入仅支持英国 POF 的 Jira 地址，请检查 SEAL_JIRA_URL。")
@@ -162,10 +156,6 @@ def prepare(base: LocalSettings, transport=None):
     cfg._jira_zone = pilot._jira_zone
     cfg._team = True
     cfg.allowed_jira_projects = [PROJECT, "FMS"]
-    # Keep the legacy catalog owner stable. Each project gets a separate read scope.
-    cfg._dashboard_keys = (
-        base.allowed_jira_projects if "allowed_jira_projects" in base.model_fields_set else None
-    )
     return cfg
 
 
@@ -236,10 +226,6 @@ def validate_edit(old, current, changes):
             and getattr(current, key) == getattr(old, key)
         ):
             raise Problem(422, "修改服务地址时，请同时更换或移除原有凭据。")
-    if "allowed_jira_projects" in changes and any(
-        not re.fullmatch("[A-Z][A-Z0-9_]{1,23}", k) for k in current.allowed_jira_projects
-    ):
-        raise Problem(422, "请逐行填写 Jira 项目键，使用大写字母、数字和下划线。")
     for field in PROVIDER_FIELDS & changes.keys():
         ids = changes[field]
         if isinstance(ids, str):
@@ -322,7 +308,6 @@ class LocalConfig:
             saved=sorted(k for k in SECRET_FIELDS if getattr(cfg, k)),
             locked=sorted(self.locked()),
             jira_site=display_url(cfg.jira_url) or JIRA_SITE,
-            jira_limited="allowed_jira_projects" in cfg.model_fields_set,
             managed_jira=cfg.mode == "jira" and not cfg.pof_team,
             notice=self.notice,
         )
@@ -372,7 +357,6 @@ class LocalConfig:
                     validate_edit(self.base, base, changes)
                     jira_changed = changes.keys() & {
                         "jira_token",
-                        "allowed_jira_projects",
                         "jira_board",
                         "pof_team",
                         "pof_types",

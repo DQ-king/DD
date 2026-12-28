@@ -218,3 +218,14 @@
     font-size: 13px;
   }
 }
+.jd-form .jd-target {
+  margin-top: 0;
+  padding: 9px 12px;
+  background: #f0f3ff;
+  color: #4951b4;
+  border-radius: 9px;
+}
+.jd-form .link {
+  font-size: 13px;
+  margin-top: 6px;
+}

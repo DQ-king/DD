@@ -18,7 +18,7 @@ def repositories(scope, project):
     return [
         r
         for r in project.code_repos
-        if scope.mode == "fixture" or r in scope.allowed_gitlab_projects
+        if scope.personal or scope.mode == "fixture" or r in scope.allowed_gitlab_projects
     ]
 
 
@@ -64,7 +64,7 @@ def check_scope(scope, catalog, kind, step):
         or not step.iid
         or step.recipient != host(scope.gitlab_url)
     ):
-        raise Problem(403, "请核对 GitLab 只读配置和项目代码仓白名单")
+        raise Problem(403, "请核对 GitLab 连接、Token 权限和项目代码仓")
     if kind == "feishu":
         to, reason = destination(scope, catalog)
         if reason or step.recipient != to:

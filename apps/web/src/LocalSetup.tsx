@@ -31,7 +31,7 @@ const providers: Record<string, string> = {
   kimi: 'kimi',
   DSH: 'dsh',
 }
-const gitRepos = ['project-code/pof/fms', 'project-code/pof/fms/task_executor', 'project-hub/pof']
+
 type Values = LocalView['values']
 
 async function waitForService(
@@ -363,23 +363,10 @@ export default function LocalSetup({
                     '输入个人访问令牌',
                     true,
                   )}
-                  {toggle(
-                    'jira_write_enabled',
-                    '允许英国 POF 手动写入 Jira',
-                    '仅 FEL2WD 与关联的 FMS Bugfix。每次先预览，再由你确认写入。启用前请核对 Jira 账号与权限。',
-                  )}
-                  {info.jira_limited || info.managed_jira ? (
-                    <>
-                      {field(
-                        'allowed_jira_projects',
-                        'Jira 项目白名单（每行一个项目键）',
-                        'FEL2WD',
-                      )}
-                      <p>工作台只查询已保存且获授权的项目。显式空白名单会限制访问。</p>
-                    </>
-                  ) : (
-                    <p>工作台和工作流使用已登记的项目键，仍受 Jira 账号权限限制。</p>
-                  )}
+                  <p>
+                    手动操作使用当前 Token 的 Jira
+                    权限。项目和成员决定列表范围。提交前可核对账号、目标和变更内容。
+                  </p>
                   {!info.managed_jira && !!value('pof_team') && (
                     <>
                       {field(
@@ -404,23 +391,20 @@ export default function LocalSetup({
                     <p>工作项直接使用代码仓库，文档仓用于归档。</p>
                     <button
                       className="ls-action"
-                      disabled={locked('gitlab_url') || locked('allowed_gitlab_projects')}
+                      disabled={locked('gitlab_url')}
                       onClick={() => {
                         update('gitlab_url', 'https://fde.westwell.cc')
-                        update('allowed_gitlab_projects', gitRepos.join('\n'))
                       }}
                     >
                       填入 POF 预设
                     </button>
                   </div>
                   {field('gitlab_url', 'GitLab 服务地址', 'https://fde.westwell.cc')}
-                  {field('gitlab_token', '访问令牌', '需要 read_api 权限', true)}
-                  {field(
-                    'allowed_gitlab_projects',
-                    '允许访问的仓库（每行一个）',
-                    gitRepos.join('\n'),
-                  )}
-                  <p>项目中登记的仓库也需在上方名单内。修改地址时请更换令牌。</p>
+                  {field('gitlab_token', '访问令牌', '只读用 read_api，建单通常需要 api', true)}
+                  <p>
+                    读写权限由 GitLab 和 Token 决定。可在 Jira
+                    详情中预览并创建工作项。修改地址时请更换令牌。
+                  </p>
                 </>
               )}
               {tab === 'feishu' && (

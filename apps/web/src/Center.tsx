@@ -575,7 +575,7 @@ function Projects({
           {jira
             ? info.jira_auth_mode === 'bearer'
               ? 'Jira Data Center'
-              : 'Jira Cloud · 只读'
+              : 'Jira Cloud'
             : '模拟数据 · 只读'}
         </span>
       </div>
@@ -595,16 +595,12 @@ function Projects({
       </div>
       <div className="config-heading">
         <h3>交付关联</h3>
-        <small>仅登记，不授予写入权限</small>
+        <small>读写权限取决于各服务的 Token</small>
       </div>
       <div className="route-pair">
         <label>
-          Bugfix 项目键
-          <input
-            value={project.bugfix_key ?? ''}
-            placeholder="如 FMS"
-            onChange={(e) => change({ bugfix_key: e.target.value.toUpperCase() || null })}
-          />
+          Fix 目标
+          <input readOnly value="FMS · Task" />
         </label>
         <label>
           默认代码仓库

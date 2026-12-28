@@ -1,6 +1,8 @@
-# Seal v0.10 · 连接管理中心
+# Seal v0.13 · 连接管理中心
 
 本机部署使用 `uv run start.py`。点「本机配置」可以一次编辑全部连接，保存自动重载。详见[本机接入和升级](uk-pof-pilot.md)。
+
+**个人版**使用当前 Jira 和 GitLab Token。配置一次即可用于各项目。Jira 成员与项目控制工作台列表。GitLab 项目代码仓提供建单默认值，也能直接输入其他仓库路径。GitLab 创建 Issue 通常需要 `api` 范围和项目权限。下方独立 API 部署的授权清单不适用于本机入口。操作方式见 [Jira 与 GitLab](jira-desk.md)。
 
 v0.5 的[事项处理](issue-processing.md)也遵守全局连接暂停和项目模型授权设置。发起后不会自动切换供应商。运行期间若配置发生变化，Seal 会放弃返回的模型建议。
 

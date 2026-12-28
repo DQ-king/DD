@@ -13,8 +13,8 @@ from sqlalchemy import select
 from backend.api import create_app
 from backend.database import JiraChange
 from backend.jira_desk import open_desk
-from backend.local import LocalConfig, LocalEdit
-from tests.test_connections import KEY, ready
+from backend.local import LocalConfig, LocalSettings
+from tests.test_connections import KEY, REPO, ready
 
 SRC = "FEL2WD-1001"
 FIX = "FMS-7001"
@@ -63,6 +63,11 @@ class Site:
     def __init__(self):
         self.items = {SRC: issue(SRC)}
         self.actor = "example"
+        self.types = [
+            issue(FIX)["fields"]["issuetype"],
+            {"id": "47", "name": "Task", "subtask": False},
+        ]
+        self.git = None
         self.comments = []
         self.writes = []
         self.error = 0
@@ -76,6 +81,8 @@ class Site:
         self.queries = []
 
     def __call__(self, req):
+        if self.git and req.url.host == "git.example.org":
+            return self.git(req)
         assert req.url.host == "jira.example.org" and req.headers["authorization"].startswith(
             "Bearer "
         )
@@ -85,7 +92,7 @@ class Site:
             if path == "myself":
                 data = {"name": self.actor, "active": True}
             elif path == "project/FMS":
-                data = {"key": "FMS", "issueTypes": [issue(FIX)["fields"]["issuetype"]]}
+                data = {"key": "FMS", "issueTypes": self.types}
             elif path == "project/FMS/versions":
                 data = self.versions
             elif path == "issueLinkType":
@@ -124,15 +131,17 @@ class Site:
         if path == "issue":
             assert req.method == "POST"
             add = content["update"]["issuelinks"][0]["add"]
-            assert add == {"type": {"id": "5", "name": "Fix"}, "outwardIssue": {"key": SRC}}
+            source = add["outwardIssue"]["key"]
+            assert add == {"type": {"id": "5", "name": "Fix"}, "outwardIssue": {"key": source}}
             fix = self.items[FIX] = issue(FIX)
             f = fix["fields"]
-            fields = content["fields"]
-            assert fields.pop("issuetype") == {"id": "2"}
+            fields = content["fields"].copy()
+            assert fields.pop("issuetype") == {"id": "47"}
+            f["issuetype"] = self.types[-1]
             f.update(fields)
             if not self.no_link:
-                f["issuelinks"] = [link(SRC)]
-                self.items[SRC]["fields"]["issuelinks"] = [link(FIX, "inward")]
+                f["issuelinks"] = [link(source)]
+                self.items[source]["fields"]["issuelinks"] = [link(FIX, "inward")]
             resp = httpx.Response(201, json={"key": FIX, "id": fix["id"]})
         else:
             f = self.items[key]["fields"]
@@ -166,10 +175,10 @@ class Site:
 def desk(ledger, monkeypatch):
     d = ready(
         ledger,
-        jira_write_enabled=True,
         allowed_jira_projects=["FEL2WD", "FMS", "TEST"],
         jira_people={"example": "小林", "dev": "陈远"},
     )
+    d.cfg = LocalSettings(_env_file=None, **d.cfg.model_dump())
     site = Site()
     monkeypatch.setattr(
         "backend.api.open_desk", partial(open_desk, transport=httpx.MockTransport(site))
@@ -215,7 +224,11 @@ def test_create_follow_version_transition_and_verify(desk):
     assert c.get(path(FIX)).json()["related"] == {SRC: "fixes"}
     assert act(c, FIX, action="version", version="100")["state"] == "VERIFIED"
     choices = c.get(path(FIX, "/options") + "&action=transition").json()
-    assert choices["transitions"] == {"1": "DESIGNING", "6": "WAITING GCP"}
+    assert choices["transitions"]["1"] == "DESIGNING"
+    assert choices["transitions"]["2"] != choices["transitions"]["3"]
+    assert "4" in choices["gates"] and choices["transitions"]["5"] == "未知"
+    assert c.get(path(FIX)).json()["kind"] == "Task"
+    assert "创建 FMS · Task" in body["preview"]["lines"]
     assert (
         act(c, FIX, action="transition", transition="1", gate_confirmed=True)["state"] == "VERIFIED"
     )
@@ -240,20 +253,20 @@ def test_fix_dashboard_paginates_filters_scopes_and_updated(desk):
     value = c.get("/api/v1/jira/fixes?days=90")
     assert value.status_code == 200, value.text
     results = value.json()["items"]
-    assert len(site.queries) == 3 and "issuetype = 2" in site.queries[0]
+    assert len(site.queries) == 3 and "issuetype in (2,47)" in site.queries[0]
     assert {v["key"] for v in results} == {FIX, "FMS-4", "FMS-5"}
     row = next(r for r in results if r["key"] == FIX)
     assert row["versions"] == ["POF 3.2"] and row["origins"] == [SRC]
     assert len(c.get("/api/v1/jira/fixes?days=0").json()["items"]) == 4
-    assert c.get(path("FMS-3")).status_code == 403
-    assert c.get(path("FMS-1")).status_code == 403
-    d.cfg.allowed_jira_projects.remove("FMS")
-    assert c.get(path(FIX)).status_code == 403
+    assert c.get(path("FMS-3")).status_code == 200
+    assert c.get(path("FMS-1")).status_code == 200
+    d.cfg.allowed_jira_projects.clear()
+    assert c.get(path(FIX)).status_code == 200
 
 
 @pytest.mark.parametrize(
     "change",
-    ["edit", "lines", "restart", "actor", "assignee", "expired", "updated", "disabled", "paused"],
+    ["edit", "lines", "restart", "actor", "assignee", "expired", "updated", "task_type", "paused"],
 )
 def test_confirmation_is_bound_to_exact_preview_and_facts(desk, change):
     c, site, d = desk
@@ -264,8 +277,8 @@ def test_confirmation_is_bound_to_exact_preview_and_facts(desk, change):
         site.items[SRC]["fields"]["assignee"] = {"name": "dev"}
     elif change == "updated":
         site.items[SRC]["fields"]["summary"] = "changed"
-    elif change == "disabled":
-        d.cfg.jira_write_enabled = False
+    elif change == "task_type":
+        site.types[1]["id"] = "97"
     elif change == "paused":
         data = d.read()
         data.paused_connections = ["jira"]
@@ -292,24 +305,23 @@ def test_confirmation_is_bound_to_exact_preview_and_facts(desk, change):
 @pytest.mark.parametrize(
     "change",
     [
-        "disabled",
-        "project",
-        "origin",
+        "wrong_kind",
+        "subtask",
+        "ambiguous",
+        "badlink",
         "version",
         "done",
         "gate",
+        "invalid_id",
+        "missing_links",
         "duplicate",
-        "owner",
-        "unauthorized",
-        "requirement",
     ],
 )
 def test_previews_deny_unsupported_writes(desk, change):
-    c, site, d = desk
+    c, site, _ = desk
     edit = PLAN.copy()
-    project = "FEL2WD"
     key = SRC
-    if change in {"version", "done", "gate", "duplicate"}:
+    if change in {"version", "done", "gate", "invalid_id"}:
         key = FIX
         site.items[FIX] = issue(FIX)
         site.items[FIX]["fields"]["issuelinks"] = [link(SRC)]
@@ -318,28 +330,66 @@ def test_previews_deny_unsupported_writes(desk, change):
             if change == "version"
             else {
                 "action": "transition",
-                "transition": {"done": "4", "duplicate": "3", "gate": "1"}[change],
-                "gate_confirmed": change != "gate",
+                "transition": {"done": "4", "gate": "1", "invalid_id": "77"}[change],
             }
         )
-    elif change == "project":
-        project = "TEST"
-        key = "TEST-24"
-        site.items[key] = issue(key)
-        edit = {"action": "follow", "comment": "不允许"}
-    elif change == "origin":
-        site.actor = "dev"
-    elif change == "unauthorized":
-        d.cfg.allowed_jira_projects.remove("FMS")
-    elif change == "requirement":
-        site.items[SRC]["fields"]["issuetype"]["name"] = "Task"
-    elif change == "owner":
-        edit = {"action": "follow", "owner": "outside"}
-    else:
-        d.cfg.jira_write_enabled = False
-    edit["snapshot"] = c.get(path(key, project=project)).json()["snapshot"]
-    assert c.post(path(key, "/preview", project), json=edit).status_code in (403, 409, 422)
+    elif change == "wrong_kind":
+        site.types.pop()
+    elif change == "subtask":
+        site.types[-1]["subtask"] = True
+    elif change == "ambiguous":
+        site.types.append({"id": "48", "name": "任务", "subtask": False})
+    elif change == "badlink":
+        edit["link"] = "99-inward"
+    elif change == "missing_links":
+        site.items[SRC]["fields"].pop("issuelinks")
+    elif change == "duplicate":
+        site.items[SRC]["fields"]["issuelinks"] = [link(FIX, "inward")]
+    edit["snapshot"] = c.get(path(key)).json()["snapshot"]
+    assert c.post(path(key, "/preview"), json=edit).status_code in (403, 409, 422)
     assert not site.writes
+
+
+def test_non_pof_task_from_unassigned_and_transfer_to_any_account(desk):
+    c, site, _ = desk
+    source = "TEST-24"
+    row = site.items[source] = issue(source)
+    row["fields"].update(assignee=None, issuetype={"id": "91", "name": "Task"})
+    site.types[-1]["name"] = "任务"
+
+    def apply(key, **edit):
+        detail = c.get(path(key, project="TEST")).json()
+        edit["snapshot"] = detail["snapshot"]
+        plan = c.post(path(key, "/preview", "TEST"), json=edit)
+        assert plan.status_code == 200, plan.text
+        res = c.post(
+            path(key, "/confirm", "TEST"),
+            json={"edit": edit, "preview": plan.json(), "confirmed": True},
+        )
+        assert res.json()["state"] == "VERIFIED", res.text
+
+    apply(source, **PLAN)
+    assert site.writes[0][2]["fields"]["issuetype"] == {"id": "47"}
+    assert c.get(path(FIX, project="TEST")).json()["related"] == {source: "fixes"}
+    assert c.get("/api/v1/jira/fixes?project=TEST").json()["items"][0]["origins"] == [source]
+    assert not c.get("/api/v1/jira/fixes?project=FEL2WD").json()["items"]
+    site.items[FIX]["fields"]["issuelinks"].append(link(SRC))
+    results = c.get("/api/v1/jira/fixes?project=*").json()["items"]
+    assert len(results) == 1 and set(results[0]["origins"]) == {SRC, source}
+    apply(source, action="follow", owner="external.account", comment="请确认")
+    assert row["fields"]["assignee"] == {"name": "external.account"}
+    apply(FIX, action="transition", transition="5")
+    assert site.items[FIX]["fields"]["status"]["name"] == "未知"
+
+
+def test_non_owner_may_create_and_permission_denial_is_not_success(desk):
+    c, site, _ = desk
+    site.actor = "dev"
+    site.error = 403
+    assert act(c, **PLAN)["state"] == "REJECTED"
+    assert len(site.writes) == 1 and not c.get(path()).json()["pending"]
+    site.error = 0
+    assert act(c, **PLAN)["state"] == "VERIFIED"
 
 
 @pytest.mark.parametrize("failure", ["timeout", "missing", "redirect", "bad", "server", "comment"])
@@ -368,13 +418,35 @@ def test_no_unknown_replay_and_read_only_reconciliation(desk, failure):
     assert len(site.writes) == 1
 
 
-def test_switch_is_off_by_default_and_persistent(tmp_path):
-    cfg = LocalConfig(tmp_path / ".env")
-    assert cfg.view().values["jira_write_enabled"] is False
-    cfg.apply(
-        LocalEdit(revision=cfg.revision, changes={"access_key": KEY, "jira_write_enabled": True})
+def test_personal_legacy_switch_and_lists_are_ignored(tmp_path, ledger):
+    from backend.business import repositories
+    from backend.connections import Connections
+    from backend.preferences import Directory
+
+    path = tmp_path / ".env"
+    path.write_text(
+        f"SEAL_ACCESS_KEY={KEY}\nSEAL_JIRA_BOARD=true\nSEAL_JIRA_TOKEN=demo\n"
+        "SEAL_JIRA_WRITE_ENABLED=false\nSEAL_ALLOWED_JIRA_PROJECTS=[]\nSEAL_ALLOWED_GITLAB_PROJECTS=[]\n"
+        "SEAL_GITLAB_URL=https://git.example.org\nSEAL_GITLAB_TOKEN=fake-only\n"
     )
-    assert LocalConfig(cfg.path).view().values["jira_write_enabled"] is True
+    local = LocalConfig(path)
+    cfg = local.boot()
+    assert "jira_write_enabled" not in local.view().values
+    directory = Directory(cfg, ledger.db)
+    assert REPO in repositories(cfg, directory.read().projects[0])
+    for service in Connections(directory).overview().services[:2]:
+        assert all(not t.blocked for t in service.targets)
+        assert all(not f.key.startswith("SEAL_ALLOWED_") for f in service.fields)
+
+    def handle(req):
+        req.url = req.url.copy_with(host="jira.example.org")
+        return site(req)
+
+    site = Site()
+    with open_desk(directory, "FEL2WD", httpx.MockTransport(handle)) as api:
+        assert api.detail(api.load(SRC)).writable
+        assert api.fix_kind() == "47"
+        assert api.gitlab
 
 
 def test_assignment_changes_during_final_checks(desk, monkeypatch):
@@ -418,7 +490,7 @@ def test_configured_fms_project_narrows_fix_members(desk):
     data.projects.append(fms)
     d.save(data)
     assert not c.get("/api/v1/jira/fixes").json()["items"]
-    assert c.get(path(FIX)).status_code == 403
+    assert c.get(path(FIX)).status_code == 200
 
 
 def test_fix_dates_filter_by_last_update_not_creation(desk):
@@ -444,3 +516,212 @@ def test_fix_dates_filter_by_last_update_not_creation(desk):
     assert 'updated >= "2025-05-31"' in site.queries[0]
     assert 'updated < "2025-06-05"' in site.queries[0]
     assert not site.writes
+
+
+class GitLab:
+    def __init__(self, repo=REPO):
+        self.repo = repo
+        self.issue = None
+        self.writes = []
+        self.uid = 15
+        self.failure = ""
+
+    def __call__(self, req):
+        assert "authorization" not in req.headers and req.headers["private-token"]
+        path = req.url.path.removeprefix("/api/v4/")
+        if req.method == "GET":
+            if path == "user":
+                return httpx.Response(200, json={"id": self.uid, "username": "developer"})
+            if path == "projects/" + self.repo:
+                return httpx.Response(200, json={"id": 31, "path_with_namespace": self.repo})
+            if path == "projects/31/issues":
+                assert req.url.params["in"] == "title" and req.url.params["scope"] == "all"
+                return httpx.Response(200, json=[self.issue] if self.issue else [])
+            assert path == "projects/31/issues/71"
+            return httpx.Response(200, json=self.issue)
+        assert path == "projects/31/issues" and req.method == "POST"
+        body = json.loads(req.content)
+        self.writes.append(body)
+        if self.failure == "denied":
+            return httpx.Response(403, json={"message": "PRIVATE"})
+        if self.failure == "redirect":
+            return httpx.Response(307, headers={"Location": "https://other.invalid"})
+        self.issue = {
+            **body,
+            "iid": 71,
+            "project_id": 31,
+            "author": {"id": 15},
+            "web_url": f"https://git.example.org/{self.repo}/-/issues/71",
+        }
+        if self.failure == "timeout":
+            raise httpx.ReadTimeout("token-not-logged")
+        if self.failure == "wrong":
+            self.issue["project_id"] = 32
+        return httpx.Response(201, json=self.issue)
+
+
+@pytest.mark.parametrize(
+    "failure", ["", "timeout", "wrong", "redirect", "denied", "actor", "pause", "repo"]
+)
+def test_gitlab_issue_preflight_persistence_and_reconcile(desk, failure):
+    c, site, d = desk
+    git = site.git = GitLab()
+    git.failure = failure
+    act(c, **PLAN)
+    edit = {"action": "gitlab", "repo": REPO, "title": "处理故障"}
+    body = preview(c, FIX, **edit)
+    assert not git.writes and REPO in str(body["preview"]["lines"])
+    if failure == "actor":
+        git.uid = 16
+    if failure == "pause":
+        data = d.read()
+        data.paused_connections = ["gitlab"]
+        d.save(data)
+    if failure == "repo":
+        body["edit"]["repo"] = "https://unrelated.invalid"
+    response = c.post(path(FIX, "/confirm"), json=body)
+    if failure in {"actor", "pause", "repo"}:
+        assert response.status_code in (403, 409, 422)
+        assert not git.writes
+        return
+    assert response.status_code == 200 and "PRIVATE" not in response.text
+    result = response.json()
+    assert git.writes == [
+        {
+            "title": "[FMS-7001] 处理故障",
+            "description": "Jira · https://jira.example.org/browse/FMS-7001",
+        }
+    ]
+    if failure == "denied":
+        assert result["state"] == "REJECTED" and not c.get(path(FIX)).json()["pending"]
+    elif failure:
+        assert result["state"] == "UNKNOWN"
+        checked = c.post(path(FIX, "/reconcile")).json()
+        assert checked["state"] == ("VERIFIED" if failure == "timeout" else "UNKNOWN")
+    else:
+        assert result["state"] == "VERIFIED"
+        assert c.get(path(FIX)).json()["work_item"] == git.issue["web_url"]
+    assert c.post(path(FIX, "/confirm"), json=body).status_code == 409
+    assert len(git.writes) == 1
+    with d.db.session() as session:
+        record = session.scalar(select(JiraChange).where(JiraChange.action == "gitlab"))
+        assert "处理故障" not in str(record.proof)
+
+
+def test_gitlab_existing_issue_stops_creation(desk):
+    c, site, _ = desk
+    git = site.git = GitLab()
+    git.issue = {"title": f"already tracked [{SRC}]", "iid": 42}
+    response = c.post(
+        path(SRC, "/preview"),
+        json={
+            "snapshot": c.get(path()).json()["snapshot"],
+            "action": "gitlab",
+            "repo": REPO,
+            "title": "修复",
+        },
+    )
+    assert response.status_code == 409 and "#42" in response.text
+    assert not git.writes
+
+
+def test_legacy_bugfix_is_visible_without_task_type(desk):
+    c, site, _ = desk
+    site.types.pop()
+    fix = site.items[FIX] = issue(FIX)
+    fix["fields"]["issuelinks"] = [link(SRC)]
+    rows = c.get("/api/v1/jira/fixes").json()["items"]
+    assert [r["type"] for r in rows] == ["Bugfix"]
+    assert c.get(path(SRC, "/options") + "&action=create").status_code == 409
+    assert not site.writes
+
+
+def test_cloud_task_uses_account_ids_and_adf(desk, monkeypatch):
+    c, _, d = desk
+    d.cfg.jira_auth_mode = "basic"
+    d.cfg.jira_account = "user@example.org"
+    # The Cloud adapter uses v3 and ADF for descriptions, not the Data Center payload.
+    rows = {SRC: issue(SRC)}
+    rows[SRC]["fields"]["assignee"] = {"accountId": "another"}
+    writes = []
+
+    def respond(req):
+        assert req.headers["authorization"].startswith("Basic ")
+        assert req.url.path.startswith("/rest/api/3/")
+        path = req.url.path.removeprefix("/rest/api/3/")
+        if req.method == "POST":
+            assert path == "issue"
+            data = json.loads(req.content)
+            writes.append(data)
+            assert data["fields"]["assignee"] == {"accountId": "acct:123"}
+            assert data["fields"]["issuetype"] == {"id": "47"}
+            assert data["fields"]["description"]["type"] == "doc"
+            rows[FIX] = issue(FIX)
+            rows[FIX]["fields"].update(data["fields"], issuelinks=[link(SRC)])
+            rows[FIX]["fields"]["issuetype"]["name"] = "Task"
+            rows[SRC]["fields"]["issuelinks"] = [link(FIX, "inward")]
+            return httpx.Response(201, json={"id": rows[FIX]["id"], "key": FIX})
+        if path == "myself":
+            data = {"active": True, "accountId": "acct:own"}
+        elif path == "issueLinkType":
+            data = {"issueLinkTypes": [LINK]}
+        elif path == "project/FMS":
+            data = {"key": "FMS", "issueTypes": Site().types}
+        else:
+            data = rows[path.split("/")[1]]
+        return httpx.Response(200, json=data)
+
+    monkeypatch.setattr(
+        "backend.api.open_desk", partial(open_desk, transport=httpx.MockTransport(respond))
+    )
+    result = act(c, **{**PLAN, "owner": "acct:123", "description": "第一行\n\n第二行"})
+    assert result["state"] == "VERIFIED" and len(writes) == 1
+
+
+def test_managed_server_does_not_inherit_local_access(ledger):
+    from backend.contracts import Problem
+
+    d = ready(ledger)
+    site = Site()
+    with open_desk(d, "FEL2WD", httpx.MockTransport(site)) as api:
+        detail = api.detail(api.load(SRC))
+        assert not detail.writable and not detail.gitlab
+        with pytest.raises(Problem):
+            api.choices(detail, "follow")
+
+
+def test_manual_unlisted_issue_and_code_repo_follow_local_tokens(desk):
+    c, site, d = desk
+    d.cfg.allowed_gitlab_projects = []
+    other = "MEX-23"
+    site.items[other] = issue(other, "somebody")
+    site.git = GitLab("mex/code")
+    result = act(c, other, action="gitlab", repo="mex/code", title="核对项目")
+    assert result["state"] == "VERIFIED" and "/mex/code/" in result["work_item"]
+    assert c.get(path(other)).json()["repos"] == []
+    assert len(site.git.writes) == 1
+
+
+def test_managed_writes_still_require_matching_account_and_shared_members(ledger):
+    from backend.contracts import Problem
+
+    d = ready(
+        ledger,
+        jira_account="example",
+        jira_write_enabled=True,
+        jira_people={"example": "小林", "dev": "陈远"},
+        allowed_jira_projects=["FEL2WD", "FMS"],
+    )
+    data = d.read()
+    fms = data.project("FEL2WD").model_copy(deep=True, update={"key": "FMS", "name": "研发项目"})
+    fms.members = [m for m in fms.members if m.account == "example"]
+    data.projects.append(fms)
+    d.save(data)
+    site = Site()
+    with open_desk(d, "FEL2WD", httpx.MockTransport(site)) as api:
+        detail = api.detail(api.load(SRC))
+        assert api.choices(detail, "create").members == {"example": "小林"}
+        site.actor = "dev"
+        with pytest.raises(Problem) as exc:
+            api.actor()
+        assert exc.value.status == 403

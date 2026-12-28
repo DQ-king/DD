@@ -180,7 +180,7 @@ def entries(cfg: Settings, catalog: Catalog):
         ]
     if not dc:
         jira_fields.append(ref("JIRA_ACCOUNT", cfg.jira_account, "Jira Cloud 登录邮箱"))
-    if dc or cfg.allowed_jira_projects:
+    if not cfg.personal and (dc or cfg.allowed_jira_projects or example):
         jira_fields.append(
             ref(
                 "ALLOWED_JIRA_PROJECTS",
@@ -194,7 +194,7 @@ def entries(cfg: Settings, catalog: Catalog):
         name="Jira",
         host=host(cfg.jira_url),
         description=(("Data Center" if dc else "Cloud") if cfg.jira_url else "Cloud / Data Center")
-        + " · 项目浏览权限",
+        + " · 读写权限由 Jira 决定",
         action="使用当前 Jira 账号核对项目浏览权限，不读取事项正文。",
         fields=jira_fields,
         targets=[
@@ -211,7 +211,7 @@ def entries(cfg: Settings, catalog: Catalog):
         id="gitlab",
         name="GitLab",
         host=host(cfg.gitlab_url),
-        description=f"仓库访问 · {len(repos)} 个仓库",
+        description=f"{len(repos)} 个仓库 · 读写权限由 GitLab 决定",
         action="只读取所选仓库的项目信息，核对仓库路径。不读取代码，不验证写权限。",
         fields=[
             ref(
@@ -220,20 +220,30 @@ def entries(cfg: Settings, catalog: Catalog):
                 "GitLab 实例的 HTTPS 根地址",
                 GITLAB_SITE if git_example else "",
             ),
-            ref("GITLAB_TOKEN", cfg.gitlab_token, "具备 read_api 权限的访问令牌"),
-            ref(
-                "ALLOWED_GITLAB_PROJECTS",
-                cfg.allowed_gitlab_projects,
-                "允许访问的仓库路径 JSON 数组",
-                json.dumps([CODE_REPO, CHILD_REPO, DOCS_REPO], separators=(",", ":"))
-                if git_example
-                else "[]",
+            ref("GITLAB_TOKEN", cfg.gitlab_token, "读取使用 read_api，创建工作项通常需要 api 范围"),
+            *(
+                []
+                if cfg.personal
+                else [
+                    ref(
+                        "ALLOWED_GITLAB_PROJECTS",
+                        cfg.allowed_gitlab_projects,
+                        "允许访问的仓库路径 JSON 数组",
+                        json.dumps([CODE_REPO, CHILD_REPO, DOCS_REPO], separators=(",", ":"))
+                        if git_example
+                        else "[]",
+                    ),
+                ]
             ),
         ],
         targets=[
             Target(
                 name=path,
-                blocked=("" if path in cfg.allowed_gitlab_projects else "仓库未列入服务端白名单"),
+                blocked=(
+                    ""
+                    if cfg.personal or path in cfg.allowed_gitlab_projects
+                    else "仓库未列入服务端白名单"
+                ),
             )
             for path in repos
         ]

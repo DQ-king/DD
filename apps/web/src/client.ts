@@ -93,11 +93,11 @@ function post<T>(path: string, body?: unknown, key?: string, target = project) {
   )
 }
 export const client = {
-  fixes: (days: number, signal: AbortSignal, range?: Range) =>
+  fixes: (source: string, days: number, signal: AbortSignal, range?: Range) =>
     api<RecentResult>(
       '/jira/fixes' + (range ? dateQuery(range) : '?days=' + days),
       { signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]) },
-      'FEL2WD',
+      source,
     ),
   jira: (project: string, key: string) => api<JiraDetail>(issuePath(key), undefined, project),
   jiraChoices: (project: string, key: string, action: JiraEdit['action']) =>

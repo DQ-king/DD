@@ -41,7 +41,7 @@ export default function Recent({
   )
   const [version, setVersion] = useState('')
   const [opened, open] = useState<{ project: string; key: string }>()
-  const canFix = cfg.fix_board && (filter === '*' || filter === 'FEL2WD')
+  const canFix = cfg.fix_board
   const fix = canFix && showFix
   const days = fix && unlimited ? 0 : 90
   const period = fix ? updated : created
@@ -107,16 +107,14 @@ export default function Recent({
   }, [keys, refresh, fix, days, period])
   useEffect(() => {
     const controller = new AbortController()
-    const queue = (fix ? ['FEL2WD'] : filter === '*' ? keys : [filter]).filter(
-      (key) => !cache.current[key],
-    )
+    const queue = (!fix && filter === '*' ? keys : [filter]).filter((key) => !cache.current[key])
     async function worker() {
       while (!controller.signal.aborted) {
         const key = queue.shift()
         if (!key) return
         const result = await (
           fix
-            ? client.fixes(days, controller.signal, period)
+            ? client.fixes(key, days, controller.signal, period)
             : client.recent(key, controller.signal, period)
         ).catch((e) => ({ error: reason(e) }))
         if (!controller.signal.aborted) {
@@ -136,7 +134,7 @@ export default function Recent({
   useEffect(() => {
     jump(0)
   }, [filter, category, term, refresh, owner, version, days, fix, period])
-  const visible = fix ? ['FEL2WD'] : filter === '*' ? keys : [filter]
+  const visible = !fix && filter === '*' ? keys : [filter]
   const success = visible.flatMap((k) => {
     const r = results[k]
     return r && 'items' in r ? [r] : []
@@ -160,16 +158,25 @@ export default function Recent({
     setResults({ ...cache.current })
     retryFailed((n) => n + 1)
   }
+  const fixScope = fix ? filter : undefined
   const all = useMemo(
     () =>
-      Object.values(results)
-        .flatMap((r) => ('items' in r ? r.items.map((f) => ({ ...f, project: r.project })) : []))
+      (fixScope ? [results[fixScope]] : Object.values(results))
+        .flatMap((r) =>
+          r && 'items' in r
+            ? r.items.map((f) => ({
+                ...f,
+                project:
+                  r.project === '*' ? f.origins?.[0]?.split('-')[0] || cfg.project : r.project,
+              }))
+            : [],
+        )
         .sort(
           (a, b) =>
             Date.parse(b.updated_at || b.created_at) - Date.parse(a.updated_at || a.created_at) ||
             b.key.localeCompare(a.key, 'en', { numeric: true }),
         ),
-    [results],
+    [results, fixScope, cfg.project],
   )
   const versions = [...new Set(all.flatMap((i) => i.versions || []))].sort((a, b) =>
     b.localeCompare(a, 'zh', { numeric: true }),
@@ -189,7 +196,14 @@ export default function Recent({
   const q = term.trim().toLowerCase()
   const exact = q.match(/(?:^|\/browse\/)([a-z][a-z0-9_]{1,23})-([0-9]{1,24})$/i)
   const direct = exact && exact[1].toUpperCase()
-  const directProject = direct === 'FMS' && canFix ? 'FEL2WD' : direct
+  const directProject =
+    direct === 'FMS' && canFix
+      ? filter === '*'
+        ? cfg.project
+        : filter
+      : cfg.local_config && direct && !keys.includes(direct) && filter === '*'
+        ? cfg.project
+        : direct
   const canOpen =
     directProject && keys.includes(directProject) && (filter === '*' || directProject === filter)
   const filtered = !!version || !!q || !!owner || category !== 'all'
@@ -231,7 +245,8 @@ export default function Recent({
           summary: (
             <p>
               {fix
-                ? '英国 POF · ' +
+                ? (filter === '*' ? '全部项目' : cfg.projects[filter]) +
+                  ' · ' +
                   (period ? '指定日期更新的 Fix' : days ? '近 90 天更新的 Fix' : '全部 Fix')
                 : period
                   ? '指定日期新建'
@@ -242,7 +257,7 @@ export default function Recent({
                 {fix
                   ? loading
                     ? '正在核对 FMS 关联'
-                    : '仅统计关联 FEL2WD 的 Fix'
+                    : '仅统计关联原单的 FMS Task 和历史 Bugfix'
                   : loading
                     ? '正在查询 ' + loading + ' 个项目'
                     : '已读取 ' + success.length + ' / ' + visible.length + ' 个项目'}
@@ -447,7 +462,7 @@ export default function Recent({
                   </span>
                   <span>
                     {f.title} <PanelRightOpen size={13} />
-                    <small>{fix ? f.origins?.join(' · ') : f.type}</small>
+                    <small>{fix ? [f.type, ...(f.origins || [])].join(' · ') : f.type}</small>
                     {fix && <em>{f.versions?.join(' · ') || '未设置版本'}</em>}
                   </span>
                   <span>

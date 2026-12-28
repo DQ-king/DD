@@ -171,12 +171,13 @@ function template(c: Connection, auth: string) {
       )
     if (auth === 'basic')
       fields.push({ key: 'SEAL_JIRA_ACCOUNT', hint: 'Jira Cloud 登录邮箱', ok: false, example: '' })
-    fields.push({
-      key: 'SEAL_ALLOWED_JIRA_PROJECTS',
-      hint: '允许访问的项目键',
-      ok: false,
-      example: '["FEL2WD"]',
-    })
+    if (c.fields.some((f) => f.key === 'SEAL_ALLOWED_JIRA_PROJECTS'))
+      fields.push({
+        key: 'SEAL_ALLOWED_JIRA_PROJECTS',
+        hint: '允许访问的项目键',
+        ok: false,
+        example: '["FEL2WD"]',
+      })
   }
   return [
     '# ' + c.name + ' · 仅供参考，请合并到服务端 .env 并替换示例，勿提交版本库。',

@@ -2,7 +2,7 @@ import hashlib
 import json
 import re
 from datetime import date
-from typing import Literal
+from typing import ClassVar, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -35,7 +35,8 @@ class Settings(BaseSettings):
     allowed_jira_projects: list[str] = []
     request_timeout_seconds: int = Field(20, ge=2, le=30)
     jira_token: SecretStr = SecretStr("")
-    jira_write_enabled: bool = False
+    personal: ClassVar[bool] = False
+    jira_write_enabled: bool = False  # Managed ASGI deployments only.
     access_key: SecretStr = SecretStr("")
     jira_people: dict[str, str] = {}
     jira_kinds: dict[str, str] = {}
@@ -112,8 +113,10 @@ class Settings(BaseSettings):
             ):
                 raise ValueError("Jira 需指定 HTTPS 实例根地址")
             if (
-                self.jira_auth_mode == "bearer" or self.allowed_jira_projects
-            ) and self.project not in self.allowed_jira_projects:
+                (self.jira_auth_mode == "bearer" or self.allowed_jira_projects)
+                and not self.personal
+                and self.project not in self.allowed_jira_projects
+            ):
                 raise ValueError("现场项目不在 Jira 查询白名单")
             if (
                 (self.jira_auth_mode == "basic" and not self.jira_account)

@@ -40,7 +40,7 @@ from .jira_changes import Action, JiraApproval, JiraApprovals, JiraEdit, JiraPre
 from .jira_desk import JiraChoices, JiraDetail, fix_allowed, open_desk
 from .ledger import Ledger
 from .local import LocalConfig, register_local
-from .preferences import Catalog, Directory, DirectoryView, Service, scoped
+from .preferences import Catalog, Directory, DirectoryView, Service, board_allowed, scoped
 from .recent import RecentResult, read_recent
 from .roster import RefreshRoster, Roster
 from .routing import Decision, Simulation, decide, routed_answer, task_for, unavailable
@@ -111,7 +111,7 @@ def create_app(
             thread.join(timeout=3)
         db.engine.dispose()
 
-    app = FastAPI(title="Seal", version="0.12.1", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Seal", version="0.13.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.ledger = ledger
     app.state.pilot_scope = (
         scoped(cfg, directory.read().project(cfg.project)).namespace if pilot else None
@@ -281,12 +281,18 @@ def create_app(
 
     @app.get("/api/v1/jira/fixes")
     def fix_board(
+        project: str = "FEL2WD",
         days: Annotated[int | None, Param(ge=0, le=365)] = None,
         start: Annotated[date | None, Param(alias="from")] = None,
         through: date | None = None,
     ) -> RecentResult:
-        with open_desk(directory, "FEL2WD") as desk:
-            return desk.fixes(days, start, through)
+        selected = project
+        if project == "*":
+            selected = next(
+                (p.key for p in directory.read().projects if board_allowed(cfg, p.key)), cfg.project
+            )
+        with open_desk(directory, selected) as desk:
+            return desk.fixes(days, start, through, all_projects=project == "*")
 
     @app.get("/api/v1/jira/issues/{key}")
     def jira_detail(project: str, key: str) -> JiraDetail:

@@ -12,17 +12,19 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from . import gitlab_items
 from .contracts import Closed, Problem
 from .database import JiraChange
-from .jira_desk import BAD_RESPONSE, FIX, PROJECT, Desk, digest, linked, numeric
+from .jira_desk import BAD_RESPONSE, FIX, Desk, digest, is_task, linked, numeric, text_only
 
-Action = Literal["follow", "create", "version", "transition"]
+Action = Literal["follow", "create", "version", "transition", "gitlab"]
 TTL = 1800
 
 
 class JiraEdit(Closed):
     snapshot: str = Field(pattern="[0-9a-f]{64}", max_length=64)
     action: Action
+    repo: str = Field("", max_length=200)
     comment: str = Field("", max_length=4000)
     owner: str = Field("", max_length=150)
     title: str = Field("", max_length=255)
@@ -50,6 +52,7 @@ class JiraResult(Closed):
     state: Literal["VERIFIED", "UNKNOWN", "REJECTED"]
     message: str
     target: str = ""
+    work_item: str = ""
 
 
 def normalized(text):
@@ -63,7 +66,10 @@ def comment_evidence(desk, key):
     if comments["startAt"] != 0 or not isinstance(rows, list) or (not rows and comments["total"]):
         raise ValueError
     return {
-        numeric(c["id"]): (c.get("author", {}).get("name"), digest(normalized(c["body"])))
+        numeric(c["id"]): (
+            c.get("author", {}).get(desk.identity),
+            digest(normalized(text_only(c["body"]).rstrip("\n"))),
+        )
         for c in rows
     }
 
@@ -71,13 +77,23 @@ def comment_evidence(desk, key):
 def prepare(desk: Desk, key: str, edit: JiraEdit):
     issue = desk.load(key)
     item = desk.detail(issue)
-    if not item.writable or item.snapshot != edit.snapshot or not issue["fields"].get("updated"):
-        raise Problem(409, "事项或配置已变更，或写入未启用。请刷新后重新确认。")
+    if not item.writable:
+        raise Problem(403, "当前服务端为只读部署。")
+    if item.snapshot != edit.snapshot or not issue["fields"].get("updated"):
+        raise Problem(409, "事项或配置已变更。请刷新后重新确认。")
     if item.pending:
         raise Problem(409, "该事项有正在执行或待核验的操作，请先对账。")
     actor = desk.actor()
-    options = desk.choices(item, edit.action, actor)
     proof = {"actor": digest(actor), "issue": numeric(issue["id"])}
+    if edit.action == "gitlab":
+        lines, path, payload = gitlab_items.plan(desk, item, edit, proof)
+        return issue, actor, lines, "POST", path, payload, proof
+    options = desk.choices(item, edit.action)
+    if edit.owner and (not edit.owner.isprintable() or edit.owner != edit.owner.strip()):
+        raise Problem(422, "请填写有效的 Jira 账号。")
+    if not desk.cfg.personal and edit.owner and edit.owner not in options.members:
+        raise Problem(403, "负责人不在服务端授权范围内。")
+    assignee = {desk.identity: edit.owner}
     path = "issue/" + key
     payload = {}
     method = "PUT"
@@ -85,20 +101,20 @@ def prepare(desk: Desk, key: str, edit: JiraEdit):
     if edit.action == "follow":
         comment = edit.comment.strip()
         if edit.owner and edit.owner != item.owner:
-            if edit.owner not in options.members:
-                raise Problem(403, "负责人不在项目成员范围内。")
-            payload["fields"] = {"assignee": {"name": edit.owner}}
+            payload["fields"] = {"assignee": assignee}
             proof["owner"] = edit.owner
-            lines.append(f"负责人　{item.owner} → {edit.owner}（{item.members[edit.owner]}）")
+            lines.append(
+                f"负责人　{item.owner} → {edit.owner}（{item.members.get(edit.owner, '手动指定')}）"
+            )
         if comment:
             before = comment_evidence(desk, key)
             proof.update(comment=digest(normalized(comment)), before=sorted(before))
-            payload["update"] = {"comment": [{"add": {"body": comment}}]}
+            payload["update"] = {"comment": [{"add": {"body": desk.body(comment)}}]}
             lines.append("发表评论\n" + comment)
         if not payload:
             raise Problem(422, "请填写评论或更改负责人。")
     elif edit.action == "create":
-        if actor != item.owner or edit.owner not in options.members:
+        if not edit.owner:
             raise Problem(403, "请核对当前 Jira 账号及 Fix 负责人。")
         if not edit.title.strip() or not edit.description.strip() or edit.link not in options.links:
             raise Problem(422, "请填写标题、描述并选择 Issue Links 的方向。")
@@ -107,9 +123,9 @@ def prepare(desk: Desk, key: str, edit: JiraEdit):
         fields = {
             "project": {"key": FIX},
             "issuetype": {"id": options.kind},
-            "assignee": {"name": edit.owner},
+            "assignee": assignee,
             "summary": edit.title.strip(),
-            "description": edit.description.strip(),
+            "description": desk.body(edit.description.strip()),
         }
         # Submit the Issue Link in the same create request. Never re-create on a partial result.
         add = {
@@ -119,9 +135,9 @@ def prepare(desk: Desk, key: str, edit: JiraEdit):
         payload = {"fields": fields, "update": {"issuelinks": [{"add": add}]}}
         lines.extend(
             [
-                "创建 FMS · Bugfix",
+                "创建 FMS · Task",
                 fields["summary"],
-                fields["description"],
+                edit.description.strip(),
                 "负责人　" + edit.owner,
                 "新 Fix → " + options.links[edit.link] + " → " + key,
             ]
@@ -131,7 +147,8 @@ def prepare(desk: Desk, key: str, edit: JiraEdit):
             side=side,
             owner=edit.owner,
             kind=options.kind,
-            content=digest(fields["summary"], normalized(fields["description"])),
+            task=True,
+            content=digest(fields["summary"], normalized(edit.description.strip())),
         )
     elif edit.action == "version":
         if edit.version not in options.versions:
@@ -143,22 +160,24 @@ def prepare(desk: Desk, key: str, edit: JiraEdit):
         proof.update(version=edit.version)
         lines.append("替换 Fix Version/s　" + ("、".join(item.versions) or "未设置") + " → " + name)
     else:
-        if not edit.gate_confirmed or edit.transition not in options.transitions:
-            raise Problem(
-                403, "请人工核实流转条件。只能选择 Jira 返回的唯一可用目标，禁止设置 DONE。"
-            )
+        if edit.transition not in options.transitions:
+            raise Problem(409, "所选流转已不可用，请重新读取 Jira。")
+        gate = options.gates.get(edit.transition)
+        if gate and not edit.gate_confirmed:
+            raise Problem(422, "请先确认该状态的业务条件。")
         method, path = "POST", path + "/transitions"
-        target = options.transitions[edit.transition]
         payload = {"transition": {"id": edit.transition}}
-        proof.update(status=target)
-        lines.extend(
-            ["状态　" + item.status + " → " + target, "人工确认　" + options.gates[edit.transition]]
-        )
+        proof.update(status=options.status_names[edit.transition].upper())
+        lines.append("状态　" + item.status + " → " + options.transitions[edit.transition])
+        if gate:
+            lines.append("本人确认　" + gate)
     return issue, actor, lines, method, path, payload, proof
 
 
 def verify(desk, key, proof):
     # All verification paths, including restart recovery, are GET only.
+    if "repo" in proof:
+        return gitlab_items.verify(desk, key, proof)
     issue = desk.load(key)
     f = issue["fields"]
     if numeric(issue["id"]) != proof["issue"]:
@@ -183,17 +202,19 @@ def verify(desk, key, proof):
         if (
             (proof.get("remote") and numeric(fix["id"]) != proof["remote"])
             or numeric(f["issuetype"]["id"]) != proof["kind"]
-            or digest(f["summary"], normalized(f["description"])) != proof["content"]
+            or (proof.get("task") and not is_task(f["issuetype"]["name"]))
+            or digest(f["summary"], normalized(text_only(f["description"]).rstrip("\n")))
+            != proof["content"]
             or not any(
                 other["key"] == key
                 and side == proof["side"]
                 and numeric(link["id"]) == proof["link"]
-                for other, side, link in linked(f, PROJECT)
+                for other, side, link in linked(f, key.split("-")[0])
             )
         ):
             return False
         proof.update(target=target, remote=numeric(fix["id"]))
-    if "owner" in proof and f["assignee"]["name"] != proof["owner"]:
+    if "owner" in proof and f["assignee"][desk.identity] != proof["owner"]:
         return False
     if "version" in proof and [numeric(v["id"]) for v in f["fixVersions"]] != [proof["version"]]:
         return False
@@ -249,6 +270,8 @@ class JiraApprovals:
             if edit.action == "create"
             else digest(slot, issue["fields"]["updated"], payload)
         )
+        if edit.action == "gitlab":
+            fingerprint = desk.work_fingerprint(issue)
         now = time.time()
         try:
             with desk.directory.db.transaction() as s:
@@ -277,10 +300,18 @@ class JiraApprovals:
             raise Problem(409, "事项已有操作正在执行或待核验。") from None
         state = "UNKNOWN"
         try:
-            resp = desk.client.request(method, path, json=payload)
+            if edit.action == "gitlab":
+                with gitlab_items.client(desk) as api:
+                    resp = api.post(path, json=payload)
+            else:
+                resp = desk.client.request(method, path, json=payload)
             if resp.status_code in (400, 401, 403, 404, 405, 422):
                 state = "REJECTED"
             elif resp.status_code in (200, 201, 204):
+                if edit.action == "gitlab":
+                    proof["iid"] = numeric(resp.json()["iid"])
+                    with desk.directory.db.transaction() as s:
+                        s.get(JiraChange, identity).proof = dict(proof)
                 if edit.action == "create":
                     result = resp.json()
                     if not re.fullmatch(r"FMS-\d{1,24}", result["key"]):
@@ -304,7 +335,7 @@ class JiraApprovals:
         if not verify(desk, key, proof):
             return JiraResult(
                 state="UNKNOWN",
-                message="尚未读到完整结果，请核对 Jira，勿重发。",
+                message="尚未读到完整结果，请核对远端记录，勿重发。",
                 target=proof.get("target", ""),
             )
         return self.finish(desk, record.id, "VERIFIED", proof)
@@ -324,6 +355,16 @@ class JiraApprovals:
             else:
                 state = row.state
                 proof = row.proof
+        if "repo" in proof:
+            return JiraResult(
+                state=state,
+                work_item=gitlab_items.item_url(desk, proof) if state == "VERIFIED" else "",
+                message={
+                    "VERIFIED": "已在 GitLab 读回并核验工作项。",
+                    "UNKNOWN": "GitLab 结果未确认，请先只读核验，切勿重复建单。",
+                    "REJECTED": "GitLab 拒绝请求，请核对 api 范围、仓库角色和 Issue 功能。",
+                }[state],
+            )
         return JiraResult(
             state=state,
             target=proof.get("target", ""),

@@ -45,16 +45,18 @@ test('工作台从原单查看描述，创建 Fix 前预览，按版本独立统
     updated_at: range.cutoff,
     versions: ['POF 3.2'],
     origins: [key],
-    type: 'Bugfix',
+    type: 'Task',
   }
   let confirmed = 0
+  let work = ''
+  const repo = 'project-code/pof/fms'
   await page.route('**/api/v1/capabilities*', (r) =>
     r.fulfill({ json: { ...cfg, fix_board: true, jira_home: true, source: 'jira' } }),
   )
   await page.route('**/api/v1/recent/*', (r) => r.fulfill({ json: { ...range, items: [item] } }))
   await page.route('**/api/v1/jira/**', (r) => {
     const url = new URL(r.request().url())
-    expect(url.searchParams.get('project')).toBe('FEL2WD')
+    expect(url.searchParams.get('project')).toBe(url.pathname.endsWith('/fixes') ? '*' : 'FEL2WD')
     if (url.pathname.endsWith('/fixes'))
       return r.fulfill({
         json: { ...range, items: [fixItem, { ...fixItem, key: 'FMS-3', versions: [] }] },
@@ -62,11 +64,26 @@ test('工作台从原单查看描述，创建 Fix 前预览，按版本独立统
     if (url.pathname.endsWith(key)) return r.fulfill({ json: details })
     if (url.pathname.endsWith(fix))
       return r.fulfill({
-        json: { ...details, ...fixItem, fix: true, kind: 'Bugfix', related: { [key]: 'fixes' } },
+        json: {
+          ...details,
+          ...fixItem,
+          fix: true,
+          kind: 'Task',
+          gitlab: true,
+          repos: [repo],
+          work_item: work,
+          related: { [key]: 'fixes' },
+        },
       })
     if (url.pathname.endsWith('/options'))
       return r.fulfill({ json: { members: people, links: { '5-outward': 'fixes' } } })
     if (url.pathname.endsWith('/preview')) {
+      if (r.request().postDataJSON().action === 'gitlab') {
+        expect(r.request().postDataJSON().repo).toBe(repo)
+        return r.fulfill({
+          json: { actor: 'lin', expires: 12345, signature: 'token', lines: ['创建 Issue', repo] },
+        })
+      }
       expect(r.request().postDataJSON()).toMatchObject({
         snapshot: 's',
         action: 'create',
@@ -74,7 +91,7 @@ test('工作台从原单查看描述，创建 Fix 前预览，按版本独立统
         owner: 'dev',
       })
       return r.fulfill({
-        json: { actor: 'lin', expires: 12345, signature: 'token', lines: ['创建 FMS Bugfix'] },
+        json: { actor: 'lin', expires: 12345, signature: 'token', lines: ['创建 FMS · Task'] },
       })
     }
     expect(url.pathname.endsWith('/confirm')).toBeTruthy()
@@ -82,6 +99,10 @@ test('工作台从原单查看描述，创建 Fix 前预览，按版本独立统
       confirmed: true,
       preview: { signature: 'token' },
     })
+    if (r.request().postDataJSON().edit.action === 'gitlab') {
+      work = 'https://git.example.org/' + repo + '/-/issues/71'
+      return r.fulfill({ json: { state: 'VERIFIED', message: '已核验工作项', work_item: work } })
+    }
     confirmed++
     return r.fulfill({ json: { state: 'VERIFIED', message: '核验通过', target: fix } })
   })
@@ -91,15 +112,28 @@ test('工作台从原单查看描述，创建 Fix 前预览，按版本独立统
   await rows.first().click()
   await expect(page.locator('.jd-description')).toHaveText(details.description)
   await button('创建 Fix').click()
-  await page.getByLabel('Fix 负责人').selectOption('dev')
+  await expect(page.locator('.jd-target')).toContainText('FMS · Task')
+  await button('手动输入 Jira 账号').click()
+  await page.getByLabel('Jira 用户名').fill('dev')
   await page.getByLabel('Issue Links · 从新 Fix 指向原单').selectOption('5-outward')
   await button('预览变更').click()
-  await expect(page.locator('.jd-preview')).toContainText('创建 FMS Bugfix')
+  await expect(page.locator('.jd-preview')).toContainText('创建 FMS · Task')
   expect(confirmed).toBe(0)
   await button('确认写入 Jira').click()
   await expect(page.locator('.jd-title')).toContainText(fix)
   await expect(page.locator('.jd-summary')).toContainText('POF 3.2')
   expect(confirmed).toBe(1)
+  await button('建 GitLab 工作项').click()
+  await expect(page.getByLabel('GitLab 代码仓')).toHaveValue(repo)
+  await button('预览变更').click()
+  await expect(page.locator('.jd-preview')).toContainText(repo)
+  expect(work).toBe('')
+  await button('确认写入 GitLab').click()
+  await expect(page.getByRole('link', { name: '查看 GitLab 工作项' })).toHaveAttribute(
+    'href',
+    /issues\/71$/,
+  )
+  await expect(button('建 GitLab 工作项')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await button('FMS Fix').click()
   await expect(rows).toHaveCount(2)
