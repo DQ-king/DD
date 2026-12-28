@@ -80,7 +80,27 @@ test('从事项带入快照，手动提交，刷新续办，历史查看终稿',
   await page.getByLabel('步骤内容').fill('测试环境已提供')
   await button(page, '提交并继续').click()
   await expect(page.getByLabel('步骤内容')).toHaveValue(/测试环境已提供/)
+  // Hold the draft request open. Input on the previous step must be locked
+  // until the server has supplied the editable final review.
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(
+    '**/studio/runs/*/advance*',
+    async (route) => {
+      await hold
+      await route.continue()
+    },
+    { times: 1 },
+  )
   await button(page, '提交并继续').click()
+  try {
+    await expect(page.getByLabel('步骤内容')).toBeDisabled()
+  } finally {
+    release()
+  }
+  await expect(page.locator('.st-node[data-kind=review].WAITING')).toBeVisible()
   await page.getByLabel('步骤内容').fill('核对验收依据')
   await button(page, '确认并保存到本地').click()
   await expect(page.locator('.st-node[data-kind=review].DONE')).toBeVisible()

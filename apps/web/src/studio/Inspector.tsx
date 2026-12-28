@@ -481,6 +481,7 @@ export function RunPanel({
           <textarea
             className="st-input"
             aria-label="步骤内容"
+            disabled={busy}
             rows={accept || s.output ? 11 : 4}
             placeholder="在此补充…"
             value={value}
