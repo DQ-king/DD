@@ -3,6 +3,8 @@
 import time
 from datetime import date, datetime, timedelta
 
+from pydantic import Field
+
 from .contracts import Closed, Fact, Problem, Query
 from .domain import ReadFailure, validate_scope, verified_rows
 from .preferences import Directory, board_allowed, scoped
@@ -11,6 +13,9 @@ from .sources import JiraCloudSource
 
 class RecentItem(Fact):
     account: str
+    versions: list[str] = Field(default_factory=list)
+    origins: list[str] = Field(default_factory=list)
+    updated_at: datetime | None = None
 
 
 class RecentResult(Closed):

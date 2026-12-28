@@ -6,6 +6,12 @@ dayjs.extend(utc)
 dayjs.extend(tz)
 
 type Schema = components['schemas']
+export type JiraDetail = Schema['JiraDetail']
+export type JiraChoices = Schema['JiraChoices']
+export type JiraEdit = Schema['JiraEdit']
+export type JiraPreview = Schema['JiraPreview']
+export type JiraResult = Schema['JiraResult']
+const issuePath = (key: string) => '/jira/issues/' + encodeURIComponent(key)
 export type RecentResult = Schema['RecentResult']
 export type InboxResult = Schema['Inbox']
 export type Fact = Omit<Schema['RecentItem'], 'account'>
@@ -84,6 +90,26 @@ function post<T>(path: string, body?: unknown, key?: string, target = project) {
   )
 }
 export const client = {
+  fixes: (days: number, signal: AbortSignal) =>
+    api<RecentResult>(
+      '/jira/fixes?days=' + days,
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]) },
+      'FEL2WD',
+    ),
+  jira: (project: string, key: string) => api<JiraDetail>(issuePath(key), undefined, project),
+  jiraChoices: (project: string, key: string, action: JiraEdit['action']) =>
+    api<JiraChoices>(issuePath(key) + '/options?action=' + action, undefined, project),
+  previewJira: (project: string, key: string, edit: JiraEdit) =>
+    post<JiraPreview>(issuePath(key) + '/preview', edit, undefined, project),
+  confirmJira: (project: string, key: string, edit: JiraEdit, preview: JiraPreview) =>
+    post<JiraResult>(
+      issuePath(key) + '/confirm',
+      { edit, preview, confirmed: true },
+      undefined,
+      project,
+    ),
+  checkJira: (project: string, key: string) =>
+    post<JiraResult>(issuePath(key) + '/reconcile', {}, undefined, project),
   inbox: (scope: string, offset: number, limit: number, signal: AbortSignal) => {
     const params = new URLSearchParams({ offset: String(offset), limit: String(limit) })
     if (scope !== '*') params.set('project', scope)

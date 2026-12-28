@@ -42,6 +42,7 @@ class PilotReport(Closed):
 
 class Capability(BaseModel):
     jira_home: bool = False
+    fix_board: bool = False
     local_config: bool = False
     setup_required: bool = False
     local_notice: str = ""

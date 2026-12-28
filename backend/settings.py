@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     allowed_jira_projects: list[str] = []
     request_timeout_seconds: int = Field(20, ge=2, le=30)
     jira_token: SecretStr = SecretStr("")
+    jira_write_enabled: bool = False
     access_key: SecretStr = SecretStr("")
     jira_people: dict[str, str] = {}
     jira_kinds: dict[str, str] = {}

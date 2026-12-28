@@ -47,6 +47,7 @@ PUBLIC_FIELDS = PROVIDER_FIELDS | {
     "dsh_url",
     "dsh_allow_loopback",
     "jira_board",
+    "jira_write_enabled",
     "pof_team",
     "pof_verify",
     "pof_types",
@@ -70,6 +71,7 @@ LIST_FIELDS = {
 }
 BOOL_FIELDS = {
     "jira_board",
+    "jira_write_enabled",
     "pof_team",
     "pof_verify",
     "model_enabled",

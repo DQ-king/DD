@@ -43,7 +43,9 @@ export function Overview({
   change,
   ask,
   board,
+  updated = false,
 }: {
+  updated?: boolean
   board?: { tools: React.ReactNode; summary: React.ReactNode }
   items: Fact[]
   run?: Pick<Run, 'input' | 'cutoff' | 'complete'>
@@ -65,8 +67,8 @@ export function Overview({
             ? '下午好'
             : '晚上好'
   const stamps = useMemo(
-    () => items.map((i) => dateOf(i.created_at, cfg.timezone)),
-    [items, cfg.timezone],
+    () => items.map((i) => dateOf((updated && i.updated_at) || i.created_at, cfg.timezone)),
+    [items, cfg.timezone, updated],
   )
   const count = stamps.filter((stamp) => stamp === cfg.today).length
   const high = items.filter((i) => i.rank === 'high' && i.category !== 'done').length
@@ -157,7 +159,7 @@ export function Overview({
               onClick={() => change(status === category ? 'all' : status)}
               title={
                 labels[status] +
-                '，按创建日统计\n' +
+                (updated ? '，按更新日统计（最近七天）\n' : '，按创建日统计\n') +
                 days.map((d, i) => d + '  ' + values[i] + ' 项').join('\n')
               }
             >

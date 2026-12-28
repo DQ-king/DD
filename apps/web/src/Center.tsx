@@ -574,7 +574,7 @@ function Projects({
         <span className="route-tag">
           {jira
             ? info.jira_auth_mode === 'bearer'
-              ? 'Jira Data Center · 只读'
+              ? 'Jira Data Center'
               : 'Jira Cloud · 只读'
             : '模拟数据 · 只读'}
         </span>

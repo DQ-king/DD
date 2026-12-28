@@ -313,6 +313,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jira/fixes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fix Board */
+        get: operations["fix_board_api_v1_jira_fixes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jira/issues/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Jira Detail */
+        get: operations["jira_detail_api_v1_jira_issues__key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jira/issues/{key}/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Jira Options */
+        get: operations["jira_options_api_v1_jira_issues__key__options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jira/issues/{key}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Jira Preview */
+        post: operations["jira_preview_api_v1_jira_issues__key__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jira/issues/{key}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Jira Confirm */
+        post: operations["jira_confirm_api_v1_jira_issues__key__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jira/issues/{key}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Jira Reconcile */
+        post: operations["jira_reconcile_api_v1_jira_issues__key__reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/recent/{key}": {
         parameters: {
             query?: never;
@@ -650,6 +752,11 @@ export interface components {
              * @default false
              */
             jira_home: boolean;
+            /**
+             * Fix Board
+             * @default false
+             */
+            fix_board: boolean;
             /**
              * Local Config
              * @default false
@@ -1207,6 +1314,157 @@ export interface components {
             /** Next Cursor */
             next_cursor: number | null;
         };
+        /** JiraApproval */
+        JiraApproval: {
+            edit: components["schemas"]["JiraEdit"];
+            preview: components["schemas"]["JiraPreview"];
+            /**
+             * Confirmed
+             * @constant
+             */
+            confirmed: true;
+        };
+        /** JiraChoices */
+        JiraChoices: {
+            /** Versions */
+            versions?: {
+                [key: string]: string;
+            };
+            /** Links */
+            links?: {
+                [key: string]: string;
+            };
+            /** Transitions */
+            transitions?: {
+                [key: string]: string;
+            };
+            /** Gates */
+            gates?: {
+                [key: string]: string;
+            };
+            /**
+             * Kind
+             * @default
+             */
+            kind: string;
+            /** Members */
+            members?: {
+                [key: string]: string;
+            };
+        };
+        /** JiraDetail */
+        JiraDetail: {
+            /** Key */
+            key: string;
+            /** Url */
+            url: string;
+            /** Title */
+            title: string;
+            /** Description */
+            description: string;
+            /** Status */
+            status: string;
+            /** Kind */
+            kind: string;
+            /** Owner */
+            owner: string;
+            /** Members */
+            members: {
+                [key: string]: string;
+            };
+            /** Versions */
+            versions: string[];
+            /** Related */
+            related: {
+                [key: string]: string;
+            };
+            /** Fix */
+            fix: boolean;
+            /** Snapshot */
+            snapshot: string;
+            /** Writable */
+            writable: boolean;
+            /** Create Block */
+            create_block: string;
+            /** Pending */
+            pending: string;
+        };
+        /** JiraEdit */
+        JiraEdit: {
+            /** Snapshot */
+            snapshot: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "follow" | "create" | "version" | "transition";
+            /**
+             * Comment
+             * @default
+             */
+            comment: string;
+            /**
+             * Owner
+             * @default
+             */
+            owner: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Link
+             * @default
+             */
+            link: string;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
+            /**
+             * Transition
+             * @default
+             */
+            transition: string;
+            /**
+             * Gate Confirmed
+             * @default false
+             */
+            gate_confirmed: boolean;
+        };
+        /** JiraPreview */
+        JiraPreview: {
+            /** Actor */
+            actor: string;
+            /** Lines */
+            lines: string[];
+            /** Expires */
+            expires: number;
+            /** Signature */
+            signature: string;
+        };
+        /** JiraResult */
+        JiraResult: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "VERIFIED" | "UNKNOWN" | "REJECTED";
+            /** Message */
+            message: string;
+            /**
+             * Target
+             * @default
+             */
+            target: string;
+        };
         /** LocalEdit */
         LocalEdit: {
             /** Revision */
@@ -1494,6 +1752,12 @@ export interface components {
             url: string | null;
             /** Account */
             account: string;
+            /** Versions */
+            versions?: string[];
+            /** Origins */
+            origins?: string[];
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** RecentResult */
         RecentResult: {
@@ -2734,6 +2998,211 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Flow"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fix_board_api_v1_jira_fixes_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jira_detail_api_v1_jira_issues__key__get: {
+        parameters: {
+            query: {
+                project: string;
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jira_options_api_v1_jira_issues__key__options_get: {
+        parameters: {
+            query: {
+                project: string;
+                action: "follow" | "create" | "version" | "transition";
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraChoices"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jira_preview_api_v1_jira_issues__key__preview_post: {
+        parameters: {
+            query: {
+                project: string;
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JiraEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jira_confirm_api_v1_jira_issues__key__confirm_post: {
+        parameters: {
+            query: {
+                project: string;
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JiraApproval"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    jira_reconcile_api_v1_jira_issues__key__reconcile_post: {
+        parameters: {
+            query: {
+                project: string;
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraResult"];
                 };
             };
             /** @description Validation Error */

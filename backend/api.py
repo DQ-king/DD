@@ -36,6 +36,8 @@ from .evaluation import Evaluations, Options, Trial, TrialHead, TrialRequest, op
 from .flows import Flow, FlowHead, FlowOptions, FlowStart, FlowTransition, Workflows
 from .graph import Rehearsal, Walk, rehearse
 from .inbox import Inbox, read_inbox
+from .jira_changes import Action, JiraApproval, JiraApprovals, JiraEdit, JiraPreview, JiraResult
+from .jira_desk import JiraChoices, JiraDetail, fix_allowed, open_desk
 from .ledger import Ledger
 from .local import LocalConfig, register_local
 from .preferences import Catalog, Directory, DirectoryView, Service, scoped
@@ -109,7 +111,7 @@ def create_app(
             thread.join(timeout=3)
         db.engine.dispose()
 
-    app = FastAPI(title="Seal", version="0.11.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Seal", version="0.12.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.ledger = ledger
     app.state.pilot_scope = (
         scoped(cfg, directory.read().project(cfg.project)).namespace if pilot else None
@@ -275,6 +277,38 @@ def create_app(
     def advance_flow(ledger: Context, fid: str, body: FlowTransition) -> Flow:
         return workflows.advance(ledger.cfg, fid, body)
 
+    approvals = JiraApprovals()
+
+    @app.get("/api/v1/jira/fixes")
+    def fix_board(days: Annotated[int, Param(ge=0, le=365)] = 90) -> RecentResult:
+        with open_desk(directory, "FEL2WD") as desk:
+            return desk.fixes(days)
+
+    @app.get("/api/v1/jira/issues/{key}")
+    def jira_detail(project: str, key: str) -> JiraDetail:
+        with open_desk(directory, project) as desk:
+            return desk.detail(desk.load(key))
+
+    @app.get("/api/v1/jira/issues/{key}/options")
+    def jira_options(project: str, key: str, action: Action) -> JiraChoices:
+        with open_desk(directory, project) as desk:
+            return desk.choices(desk.detail(desk.load(key)), action)
+
+    @app.post("/api/v1/jira/issues/{key}/preview")
+    def jira_preview(project: str, key: str, body: JiraEdit) -> JiraPreview:
+        with open_desk(directory, project) as desk:
+            return approvals.preview(desk, key, body)
+
+    @app.post("/api/v1/jira/issues/{key}/confirm")
+    def jira_confirm(project: str, key: str, body: JiraApproval) -> JiraResult:
+        with open_desk(directory, project) as desk:
+            return approvals.confirm(desk, key, body)
+
+    @app.post("/api/v1/jira/issues/{key}/reconcile")
+    def jira_reconcile(project: str, key: str) -> JiraResult:
+        with open_desk(directory, project) as desk:
+            return approvals.reconcile(desk, key)
+
     @app.get("/api/v1/recent/{key}")
     def recent(key: str) -> RecentResult:
         return read_recent(directory, key)
@@ -317,6 +351,7 @@ def create_app(
         names = {"local": "本地分析", **{p.id: p.name for p in data.profiles}}
         return Capability(
             jira_home=cfg.jira_home,
+            fix_board=fix_allowed(cfg, data),
             local_config=local is not None,
             setup_required=local is not None and not cfg.access_key,
             local_notice=local.notice if local else "",

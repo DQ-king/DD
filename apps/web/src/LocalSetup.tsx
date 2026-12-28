@@ -363,6 +363,11 @@ export default function LocalSetup({
                     '输入个人访问令牌',
                     true,
                   )}
+                  {toggle(
+                    'jira_write_enabled',
+                    '允许英国 POF 手动写入 Jira',
+                    '仅 FEL2WD 与关联的 FMS Bugfix。每次先预览，再由你确认写入。启用前请核对 Jira 账号与权限。',
+                  )}
                   {info.jira_limited || info.managed_jira ? (
                     <>
                       {field(

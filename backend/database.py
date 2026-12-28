@@ -227,3 +227,19 @@ class Dispatch(Base):
     state: Mapped[str] = mapped_column(String(16))
     message_id: Mapped[str] = mapped_column(String(128), default="")
     updated: Mapped[float] = mapped_column(Float(53))
+
+
+class JiraChange(Base):
+    """A single approved attempt. Held issue slots survive crashes and uncertain responses."""
+
+    __tablename__ = "jira_changes"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    fingerprint: Mapped[str | None] = mapped_column(String(64), unique=True)
+    slot: Mapped[str | None] = mapped_column(String(64), unique=True)
+    owner: Mapped[str] = mapped_column(String(64))
+    issue: Mapped[str] = mapped_column(String(50))
+    action: Mapped[str] = mapped_column(String(16))
+    state: Mapped[str] = mapped_column(String(16))
+    proof: Mapped[dict] = mapped_column(JSON)
+    created: Mapped[float] = mapped_column(Float(53))
+    updated: Mapped[float] = mapped_column(Float(53))
