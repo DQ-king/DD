@@ -1,0 +1,137 @@
+diff --git a/apps/web/src/studio/Editor.tsx b/apps/web/src/studio/Editor.tsx
+index 3e8fa69..87df3c3 100644
+--- a/apps/web/src/studio/Editor.tsx
++++ b/apps/web/src/studio/Editor.tsx
+@@ -488,7 +488,7 @@ export default function Editor({ template, start, engines, tz, close, saved, lau
+                 ],
+                 ['数据查询', ['jira', 'gitlab']],
+                 ['规则与检查', ['condition', 'risk', 'check']],
+-                ['分析与起草', ['summary', 'plan', 'edit', 'ask']],
++                ['分析与起草', ['summary', 'handoff', 'plan', 'edit', 'ask']],
+                 ['定稿之后', ['approval', 'feishu']],
+               ].map(([name, ks]) => (
+                 <div className="st-group" key={String(name)}>
+diff --git a/apps/web/src/studio/Inspector.tsx b/apps/web/src/studio/Inspector.tsx
+index 3c21f5f..bed89e8 100644
+--- a/apps/web/src/studio/Inspector.tsx
++++ b/apps/web/src/studio/Inspector.tsx
+@@ -247,6 +247,7 @@ export function Fields({
+             </div>
+           </>
+         )}
++        {k === 'handoff' && <p>从采集快照生成提醒。放在起草前，不修改 Jira 负责人。</p>}
+         {k === 'summary' && (
+           <p>
+             按流程顺序汇总上游已完成的核验与操作，保留编号和结果。直接连接人工确认即可编辑这份摘要。省略评论正文、描述和模型建议。
+diff --git a/apps/web/src/studio/model.ts b/apps/web/src/studio/model.ts
+index f19116a..b003610 100644
+--- a/apps/web/src/studio/model.ts
++++ b/apps/web/src/studio/model.ts
+@@ -40,6 +40,7 @@ export const kinds = {
+   gaps: ['待确认信息', CircleHelp, 'amber', '本地规则'],
+   draft: ['生成跟进草稿', Sparkles, 'purple', '模型起草'],
+   review: ['人工确认', CheckCheck, 'blue', '人工节点'],
++  handoff: ['交接提示', UserRoundCheck, 'green', '本地规则'],
+   summary: ['处理摘要', ClipboardList, 'purple', '本地汇总证据'],
+   detail: ['查看 Jira 详情', FileSearch, 'sky', '描述与关联'],
+   comment: ['发表评论', MessageSquareText, 'blue', 'Jira · 确认写入'],
+@@ -87,6 +88,7 @@ export function deskSetup(g: Graph, home: S['StudioHome']) {
+ export const prepare: Kind[] = [
+   ...deskKinds,
+   'summary',
++  'handoff',
+   'jira',
+   'gitlab',
+   'condition',
+diff --git a/apps/web/tests/handoff.spec.ts b/apps/web/tests/handoff.spec.ts
+new file mode 100644
+index 0000000..2d77767
+--- /dev/null
++++ b/apps/web/tests/handoff.spec.ts
+@@ -0,0 +1,13 @@
++import { expect, test } from '@playwright/test'
++
++test('交接提示可以插在起草前，并随推演样本变化', async ({ page }) => {
++  await page.goto('/?view=studio')
++  await page.getByRole('button', { name: '新建工作流', exact: true }).click()
++  await page.locator('[data-tool=handoff]').click()
++  await page.locator('[data-link="2"]').click()
++  await page.getByRole('button', { name: '试运行', exact: true }).click()
++  await expect(page.locator('[data-kind=handoff].DONE')).toBeVisible()
++  await expect(page.getByLabel('步骤内容')).toHaveValue(/请优先确认影响范围/)
++  await page.getByLabel('推演样本').selectOption('normal')
++  await expect(page.getByLabel('步骤内容')).toHaveValue(/请确认下一次反馈时间/)
++})
+diff --git a/backend/graph.py b/backend/graph.py
+index bd33000..ea3f31f 100644
+--- a/backend/graph.py
++++ b/backend/graph.py
+@@ -35,6 +35,7 @@ Kind = Literal[
+     "transition",
+     "workitem",
+     "summary",
++    "handoff",
+ ]
+ DESK = {
+     "detail": "查看 Jira 详情",
+@@ -302,7 +303,7 @@ def assemble(graph, steps, base):
+     notes = [
+         f"· {n.name}　{steps[n.id].output}"
+         for n in order
+-        if n.kind in ("facts", "gaps", "check", "risk", "plan", "ask", *READS, *DESK)
++        if n.kind in ("facts", "gaps", "check", "risk", "plan", "ask", "handoff", *READS, *DESK)
+         and steps[n.id].status == "DONE"
+     ]
+     return base + "\n\n跟进依据\n" + "\n".join(notes) if notes else base
+@@ -328,6 +329,13 @@ def action_summary(node, graph, steps, item, before):
+
+
+ def run_local(n, graph, steps, item, before):
++    if n.kind == "handoff":
++        # 来自快照的事实与建议分开表达。此节点不请求网络，也不修改负责人。
++        next_step = {
++            "high": "请优先确认影响范围和下一次反馈时间。",
++            "other": "请先核实优先级。",
++        }.get(item.rank, "请确认下一次反馈时间。")
++        return f"快照负责人 {item.assignee}，状态 {item.status}。{next_step}"
+     if n.kind == "summary":
+         return action_summary(n, graph, steps, item, before)
+     if n.kind == "source":
+diff --git a/tests/test_handoff.py b/tests/test_handoff.py
+new file mode 100644
+index 0000000..ee29c54
+--- /dev/null
++++ b/tests/test_handoff.py
+@@ -0,0 +1,32 @@
++"""交接提示只读快照，结果要出现在草稿和人工确认中。"""
++
++import pytest
++
++from backend.graph import Graph, Rehearsal, rehearse
++
++
++@pytest.mark.parametrize(
++    ("sample", "expected"),
++    [
++        ("high", "请优先确认影响范围和下一次反馈时间。"),
++        ("normal", "请确认下一次反馈时间。"),
++        ("unknown", "请先核实优先级。"),
++    ],
++)
++def test_handoff(sample, expected):
++    graph = Graph(
++        nodes=[
++            {"id": "source", "kind": "source", "name": "读取事项"},
++            {"id": "h1", "kind": "handoff", "name": "交接提示"},
++            {"id": "draft", "kind": "draft", "name": "起草", "model": "local", "format": "follow"},
++            {"id": "review", "kind": "review", "name": "人工确认"},
++        ],
++        edges=[("source", "h1"), ("h1", "draft"), ("draft", "review")],
++    )
++    walk = rehearse(Rehearsal(graph=graph, sample=sample))
++    assert walk.state == "WAITING"
++    note = walk.steps["h1"]
++    assert note.status == "DONE" and note.output.endswith(expected)
++    assert note.output in walk.steps["draft"].output
++    assert note.output in walk.steps["review"].output
++    assert not note.recipient

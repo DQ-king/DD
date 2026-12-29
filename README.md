@@ -2,6 +2,8 @@
 
 **v0.15.0 · 将工作台操作编排成流程**　[工作流配置指南](docs/workflow-guide.md) · [Jira 操作说明](docs/jira-desk.md) · [项目摘要](docs/seal-context.md) · [整体设计复盘与能力清单](docs/design-review-0.10.md) · [Mac 安装与更新](docs/upgrade.md) · [本机配置](http://127.0.0.1:3000/?view=connections&setup=local) · [英国 POF 团队接入](docs/uk-pof-pilot.md)
 
+**[从读懂 Seal 到自己开发 Agent](docs/agent-code-guide.md)**　沿着一条 Jira 读懂采集、模型路由、工作流和写入核验。附三个[离线实验](docs/agent-lab/test_reading.py)、一个可动手实现的「交接提示」节点和日报练习。
+
 **[工作台操作节点](docs/desk-nodes.md)**　在「工作流」选择「评论与转派」「FMS 修复交付」或「Fix 版本与状态」。可拖入查看详情、评论、转派、创建或选用 Fix、设版本、改状态、建 GitLab 工作项和处理摘要。单条或批量发起后，每次写入都需你单独预览、确认。已核验的 Fix 编号会传给后续节点。
 
 **[工作流](http://127.0.0.1:3000/?view=studio)**　打开「配置指南」查看当前项目的运行条件，或直接创建不要求 MR 的飞书提醒。支持改节点类型、删除节点与模板、批量发起 2 至 30 条事项。本机个人版可手动关联 MR。遇到 Jira 业务字段变化，可刷新单条重新准备。本地审批和发送仍逐条确认。

@@ -1,6 +1,6 @@
 # Seal 开发接续摘要
 
-当前版本 0.15.0。详细设计见[架构](architecture.md)，日常操作见[Jira 工作台](jira-desk.md)，早期设计文档中的计划以当前代码和测试为准。
+当前版本 0.15.0。读代码和动手练习见[Agent 开发导读](agent-code-guide.md)。详细设计见[架构](architecture.md)，日常操作见[Jira 工作台](jira-desk.md)，早期设计文档中的计划以当前代码和测试为准。
 
 ## 用户常用路径
 
