@@ -27,7 +27,24 @@ Kind = Literal[
     "condition",
     "approval",
     "feishu",
+    "detail",
+    "comment",
+    "assign",
+    "fix",
+    "version",
+    "transition",
+    "workitem",
+    "summary",
 ]
+DESK = {
+    "detail": "查看 Jira 详情",
+    "comment": "发表评论",
+    "assign": "转派负责人",
+    "fix": "创建或选用 Fix",
+    "version": "设置 Fix 版本",
+    "transition": "流转 Fix 状态",
+    "workitem": "创建 GitLab 工作项",
+}
 RESERVED = ("source", "facts", "gaps", "draft", "review")
 REQUIRED = ("source", "review")
 NodeKey = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,39}$")]
@@ -61,6 +78,12 @@ class GraphNode(Closed):
     ) = None
     model: ModelId | None = None
     format: Literal["follow", "questions", "accept"] | None = None
+    target: Literal["source", "fix"] | None = None
+    prefill: Annotated[str, StringConstraints(max_length=500)] | None = None
+
+    @property
+    def uses_fix(self):
+        return self.target == "fix" or self.kind in ("version", "transition")
 
     @model_validator(mode="after")
     def valid(self):
@@ -74,6 +97,20 @@ class GraphNode(Closed):
             raise ValueError("基础节点标识不可变")
         if self.focus and self.kind != "plan":
             raise ValueError("只有模型分析可以指定侧重点")
+        if self.target is not None and self.kind not in ("detail", "assign", "comment", "workitem"):
+            raise ValueError("此节点的处理对象固定")
+        if self.prefill is not None and (
+            self.kind not in DESK
+            or self.kind == "detail"
+            or PRIVATE.search(
+                self.prefill.replace("/", " ")
+                if self.kind == "workitem" and "://" not in self.prefill
+                else " ".join(self.prefill.splitlines())
+                if self.kind == "comment"
+                else self.prefill
+            )
+        ):
+            raise ValueError("节点默认值无效")
         expected = {
             "rule": self.kind == "condition",
             "when": self.kind in ("risk", "check"),
@@ -164,6 +201,23 @@ def compile_graph(graph: Graph):
             raise Problem(422, "存在循环依赖，请断开回到上游的连线")
         order.extend(ready)
         seen.update(n.id for n in ready)
+    # A single ordered path binds the selected Fix to the rest of the run.
+    # Local analysis may branch independently.
+    ancestors = {}
+    previous = None
+    bound = False
+    for node in order:
+        ancestors[node.id] = set(before[node.id])
+        for parent in before[node.id]:
+            ancestors[node.id].update(ancestors[parent])
+        if node.kind not in DESK:
+            continue
+        if previous and previous not in ancestors[node.id]:
+            raise Problem(422, "工作台操作请按先后顺序串联，避免并行修改或选错 Fix")
+        if node.kind == "fix" and bound:
+            raise Problem(422, "创建或选用 Fix 只能放一次，并排在其他 Fix 操作之前")
+        bound = bound or node.kind == "fix" or node.uses_fix
+        previous = node.id
     return order, before
 
 
@@ -182,6 +236,11 @@ class Stage(Closed):
     head_sha: str = ""
     manual_mr: bool = False
     refreshable: bool = False
+    ticket: str = ""
+    fix_key: str = ""
+    receipt: str = ""
+    work_item: str = ""
+    verified_owner: str = ""
     mr_state: Literal["opened", "merged", "closed", "locked"] | None = None
     expires: datetime | None = None
     approver: str = ""
@@ -243,13 +302,34 @@ def assemble(graph, steps, base):
     notes = [
         f"· {n.name}　{steps[n.id].output}"
         for n in order
-        if n.kind in ("facts", "gaps", "check", "risk", "plan", "ask", *READS)
+        if n.kind in ("facts", "gaps", "check", "risk", "plan", "ask", *READS, *DESK)
         and steps[n.id].status == "DONE"
     ]
     return base + "\n\n跟进依据\n" + "\n".join(notes) if notes else base
 
 
+def action_summary(node, graph, steps, item, before):
+    # Only upstream facts and completed actions belong in the record.
+    # Exclude model proposals, comment text and private descriptions.
+    order, _ = compile_graph(graph)
+    upstream = set(before[node.id])
+    for n in reversed(order):
+        if n.id in upstream:
+            upstream.update(before[n.id])
+    entries = [
+        steps[n.id].output
+        for n in order
+        if n.id in upstream and n.kind in (*DESK, *READS) and steps[n.id].status == "DONE"
+    ]
+    head = f"{item.key} · {item.title}"
+    if not entries:
+        return f"{head}\n采集时状态　{item.status} · {item.assignee} · {item.priority}优先级"
+    return head + "\n\n" + "\n".join(f"{i}. {line}" for i, line in enumerate(entries, 1))
+
+
 def run_local(n, graph, steps, item, before):
+    if n.kind == "summary":
+        return action_summary(n, graph, steps, item, before)
     if n.kind == "source":
         return f"{item.key} · {item.title}\n{item.assignee} · {item.status} · {item.priority}优先级"
     if n.kind in ("facts", "gaps"):
@@ -282,9 +362,30 @@ def run_local(n, graph, steps, item, before):
         return "请协助核对以下事项，确认后请回复下一步安排。\n\n" + text.strip() + "\n\n谢谢。"
     if n.kind == "review":
         if "draft" not in steps:
-            return ""
+            summaries = {v.id for v in graph.nodes if v.kind == "summary"}
+            return "\n\n".join(
+                steps[k].output
+                for k in before[n.id]
+                if k in summaries and steps[k].status == "DONE"
+            )
         return steps[before[n.id][0]].output
     raise Problem(422, "未登记的步骤")
+
+
+def simulate_action(node, step):
+    if node.kind == "fix" or node.uses_fix:
+        step.fix_key = step.fix_key or "FMS-7001"
+        step.ticket = step.fix_key
+    result = {
+        "detail": "示例描述与关联已核对",
+        "fix": "FMS Task 已关联原单",
+        "version": node.prefill or "POF 3.2",
+        "transition": node.prefill or "DESIGNING",
+        "workitem": "GitLab Issue #71",
+        "comment": "已模拟评论",
+        "assign": node.prefill or "示例负责人",
+    }
+    step.finish(f"模拟 · {step.ticket} · {result[node.kind]}")
 
 
 def progress(graph: Graph, item: Item, mode: Mode, steps: dict[str, Stage], answers=None):
@@ -326,6 +427,19 @@ def progress(graph: Graph, item: Item, mode: Mode, steps: dict[str, Stage], answ
             if not match:
                 step.finish("当前优先级不符合条件，保留上游材料并跳过本步。", "SKIPPED")
                 continue
+        if n.kind in DESK:
+            step.engine = "本地模拟" if step.simulated else "工作台 · 逐项确认"
+            step.fix_key = next(
+                (v.fix_key for v in steps.values() if v.status == "DONE" and v.fix_key), ""
+            )
+            if item.key.startswith("FMS-"):
+                step.fix_key = item.key
+            step.ticket = step.fix_key if n.uses_fix else item.key
+            if step.simulated and answers is not None:
+                simulate_action(n, step)
+            else:
+                step.status = "WAITING"
+            continue
         if n.kind in READS:
             if not step.simulated:
                 step.status = "CONSENT"

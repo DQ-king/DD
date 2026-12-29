@@ -20,6 +20,9 @@ import {
   ShieldCheck,
   Trash2,
   BookOpen,
+  MessageSquareText,
+  ListTodo,
+  Tags,
   Layers,
   Waypoints,
   GitPullRequest,
@@ -28,6 +31,9 @@ import {
 } from 'lucide-react'
 import { client, dateOf, reason, type Config, type Item } from '../client'
 import {
+  deskSetup,
+  deskKinds,
+  type Kind,
   type Graph,
   type Instance,
   type Template,
@@ -72,6 +78,33 @@ const seeds = [
     hint: '核对 Jira 和 MR，按条件分析，审批后通知。',
     icon: GitPullRequest,
     graph: example(3),
+  },
+]
+function actionTemplate(actions: Kind[]) {
+  const nodes = (['source', ...actions, 'summary', 'review'] as Kind[]).map((k) => createNode(k, k))
+  for (const n of nodes) {
+    if (n.kind === 'workitem') n.target = 'fix'
+  }
+  return arrange({ nodes, edges: nodes.slice(1).map((n, i) => [nodes[i].id, n.id]) })
+}
+const deskSeeds = [
+  {
+    name: '评论与转派',
+    icon: MessageSquareText,
+    hint: '查看详情、评论、转交负责人',
+    graph: actionTemplate(['detail', 'comment', 'assign']),
+  },
+  {
+    name: 'FMS 修复交付',
+    icon: ListTodo,
+    hint: '创建 Fix、设版本、建工作项、改状态',
+    graph: actionTemplate(['fix', 'version', 'workitem', 'transition']),
+  },
+  {
+    name: 'Fix 版本与状态',
+    icon: Tags,
+    hint: '选择已关联的 Fix 并更新',
+    graph: actionTemplate(['version', 'transition']),
   },
 ]
 function MiniGraph({ g }: { g: Graph }) {
@@ -139,10 +172,13 @@ function reminder() {
 function availability(g: Graph, home: S['StudioHome'], cfg: Config) {
   const has = (kind: string) => g.nodes.some((n) => n.kind === kind)
   const why =
+    deskSetup(g, home) ||
     ((has('jira') || has('feishu')) && home.jira_blocked) ||
     (has('gitlab') && home.gitlab_blocked) ||
     (has('feishu') && home.notification_blocked)
   if (why) return why
+  if (g.nodes.some((n) => deskKinds.includes(n.kind)))
+    return cfg.source === 'fixture' ? '模拟工作台操作' : '逐项预览与确认'
   if ((has('jira') || has('gitlab') || has('feishu')) && cfg.source === 'fixture')
     return '模拟业务数据'
   const blocked = g.nodes.some(
@@ -337,6 +373,7 @@ function Runner({
             walk={run}
             close={() => show(false)}
             action={command}
+            updated={accept}
             busy={busy}
             tz={tz}
           />
@@ -352,7 +389,7 @@ function Runner({
         onOk={() => command({ action: 'cancel' })}
         onCancel={() => stop(false)}
       >
-        保留已完成的步骤。已发送的模型请求仍可能计费，迟到的结果会被丢弃。
+        已完成的工作台写入不会撤销。保留已完成的步骤。已发送的模型请求仍可能计费，迟到的结果会被丢弃。
       </Modal>
     </div>
   )
@@ -610,6 +647,25 @@ export default function Studio({ cfg, items }: Settings) {
           </button>
         ))}
       </div>
+      <section className="st-desk-seeds" aria-label="工作台操作模板">
+        {deskSeeds.map(({ name, graph, hint, icon: Icon }) => (
+          <button
+            key={name}
+            aria-label={'从模板创建 ' + name}
+            onClick={() => openDraft(name, graph)}
+          >
+            <span className="st-desk-icon">
+              <Icon size={17} />
+            </span>
+            <div>
+              <strong>{name}</strong>
+              <small>{hint}</small>
+              {home && <small>{availability(graph, home, cfg)}</small>}
+            </div>
+            <ChevronRight size={16} />
+          </button>
+        ))}
+      </section>
       <section className="st-box">
         <div className="st-row st-listtop">
           <div className="st-tabs">
@@ -808,6 +864,11 @@ export default function Studio({ cfg, items }: Settings) {
           <p>
             点节点修改名称和参数。用「节点类型」替换检查或分析，点「删除节点」或按 Delete
             去掉步骤。点连线的加号可以插入新步骤。入口和定稿保留。
+          </p>
+          <p>
+            可直接使用「评论与转派」「FMS 修复交付」「Fix
+            版本与状态」。在节点库的「工作台操作」里按顺序添加步骤，拖到起草前的连线上。选用同一 Fix
+            后，版本、状态和指向 Fix 的操作会沿用该编号。
           </p>
           <h3>3　验证并发布</h3>
           <p>

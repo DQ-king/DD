@@ -58,6 +58,7 @@ from .studio import (
     StudioHome,
     Template,
 )
+from .studio_desk import DeskCommand, DeskResponse, run_desk
 from .worker import Worker
 
 
@@ -113,7 +114,7 @@ def create_app(
             thread.join(timeout=3)
         db.engine.dispose()
 
-    app = FastAPI(title="Seal", version="0.14.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Seal", version="0.15.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.ledger = ledger
     app.state.pilot_scope = (
         scoped(cfg, directory.read().project(cfg.project)).namespace if pilot else None
@@ -292,6 +293,14 @@ def create_app(
         return workflows.advance(ledger.cfg, fid, body)
 
     approvals = JiraApprovals()
+
+    @app.post("/api/v1/studio/runs/{rid}/desk/{node}")
+    def desk_action(ledger: Context, rid: str, node: str, body: DeskCommand) -> DeskResponse:
+        scope = ledger.cfg
+        if not scope.personal or scope.mode != "jira":
+            raise Problem(403, "此操作需要接入真实 Jira 的本机工作台")
+        with open_desk(directory, scope.project) as desk:
+            return run_desk(studio, scope, approvals, desk, rid, node, body)
 
     @app.get("/api/v1/jira/fixes")
     def fix_board(

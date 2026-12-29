@@ -166,6 +166,11 @@ export default function Editor({ template, start, engines, tz, close, saved, lau
       if (!available.includes(k) || g.nodes.length >= 15) return explain('每张流程图最多 15 个步骤')
       const id = 's' + crypto.randomUUID().slice(0, 12),
         node = createNode(k, id)
+      if (
+        k === 'workitem' &&
+        g.nodes.some((n) => ['fix', 'version', 'transition'].includes(n.kind))
+      )
+        node.target = 'fix'
       const edges = g.edges.slice(),
         nodes = [...g.nodes, node]
       if (['jira', 'gitlab', ...tail].includes(k) && g.nodes.some((n) => n.kind === k))
@@ -477,9 +482,13 @@ export default function Editor({ template, start, engines, tz, close, saved, lau
                   </button>
                 ))}
               {[
+                [
+                  '工作台操作',
+                  ['detail', 'comment', 'assign', 'fix', 'version', 'transition', 'workitem'],
+                ],
                 ['数据查询', ['jira', 'gitlab']],
                 ['规则与检查', ['condition', 'risk', 'check']],
-                ['分析与起草', ['plan', 'edit', 'ask']],
+                ['分析与起草', ['summary', 'plan', 'edit', 'ask']],
                 ['定稿之后', ['approval', 'feishu']],
               ].map(([name, ks]) => (
                 <div className="st-group" key={String(name)}>

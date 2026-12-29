@@ -26,7 +26,7 @@ def destination(scope, catalog):
     if scope.mode == "fixture":
         return "示例项目群（仅模拟）", ""
     if scope.project != "FEL2WD" or scope._board_site:
-        return "", "当前项目仅允许只读核验与本地处理，未开通真实通知"
+        return "", "当前项目未开通真实飞书通知"
     if not scope.feishu_send_enabled:
         return "", "真实飞书通知已关闭，请启用发送开关或移除通知节点"
     chat = scope.feishu_chat_id

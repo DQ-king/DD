@@ -1,6 +1,6 @@
 # Seal 开发接续摘要
 
-当前版本 0.14.0。详细设计见[架构](architecture.md)，日常操作见[Jira 工作台](jira-desk.md)，早期设计文档中的计划以当前代码和测试为准。
+当前版本 0.15.0。详细设计见[架构](architecture.md)，日常操作见[Jira 工作台](jira-desk.md)，早期设计文档中的计划以当前代码和测试为准。
 
 ## 用户常用路径
 
@@ -13,8 +13,8 @@
 
 - React、TypeScript、Vite、Ant Design 前端位于 `apps/web`。FastAPI、SQLAlchemy、Alembic 后端位于 `backend`。单人使用，默认 SQLite。启动时自动升级数据库。
 - `local.py` 配置全局连接，`preferences.py` 收窄项目成员，`routing.py` 管理模型选择。已支持 DSH、Kimi、OpenAI 和 Gemini。代码任务约定使用 kimi_pro，模型不决定业务状态。
-- `recent.py` 负责近期汇总。`jira_desk.py` 读取详情、关联和可选项。`jira_changes.py` 绑定预览、授权、去重和读回。`gitlab_items.py` 负责 GitLab Issue 查重、预览与读回。确认 30 分钟内有效，重启后失效。UNKNOWN 仅对账。模型和流程不能提交 Jira 或 GitLab 写入。完成状态需要本人单独确认。
-- `flows.py` 与 `studio.py` 分别执行快捷处理和可视化流程。[工作流](workflow-guide.md)支持精简至两步、替换节点、移除模板并保留历史、同项目每批 2 至 30 条。个人版手动指定 MR，飞书发送前核验 Jira 和已读取的 MR，真实字段变化时可单条刷新重开。流程和模型没有 Jira 写入口。飞书发送独立开关并逐次确认。
+- `recent.py` 负责近期汇总。`jira_desk.py` 读取详情、关联和可选项。`jira_changes.py` 绑定预览、授权、去重和读回。`gitlab_items.py` 负责 GitLab Issue 查重、预览与读回。确认 30 分钟内有效，重启后失效。UNKNOWN 仅对账。模型不能提交 Jira 或 GitLab 写入。完成状态需要本人单独确认。
+- `flows.py` 与 `studio.py` 分别执行快捷处理和可视化流程。[工作流](workflow-guide.md)支持精简至两步、替换节点、移除模板并保留历史、同项目每批 2 至 30 条。个人版手动指定 MR，飞书发送前核验 Jira 和已读取的 MR，真实字段变化时可单条刷新重开。个人版 [工作台操作节点](desk-nodes.md)由 `studio_desk.py` 对接既有表单，确认绑定运行、版本和节点，通过 `JiraChange` 对账。处理摘要由本地代码汇总上游证据。飞书发送独立开关并逐次确认。
 - 下一步优先核验企业实例的链接方向、必填字段和流转权限，再补充 GitLab 存量工作项绑定和 Milestone 关联。MR 代码评审、提测、封板、归档和定时执行尚未贯通。
 
 ## 验证

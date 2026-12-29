@@ -364,6 +364,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/studio/runs/{rid}/desk/{node}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Desk Action */
+        post: operations["desk_action_api_v1_studio_runs__rid__desk__node__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jira/fixes": {
         parameters: {
             query?: never;
@@ -1027,6 +1044,37 @@ export interface components {
             /** External */
             external: string[];
         };
+        /** DeskCommand */
+        DeskCommand: {
+            /** Revision */
+            revision: number;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "load" | "preview" | "confirm" | "ack" | "reconcile";
+            /**
+             * Fix
+             * @default
+             */
+            fix: string;
+            /**
+             * Snapshot
+             * @default
+             */
+            snapshot: string;
+            edit?: components["schemas"]["JiraEdit"] | null;
+            approval?: components["schemas"]["JiraApproval"] | null;
+        };
+        /** DeskResponse */
+        DeskResponse: {
+            run?: components["schemas"]["Instance"] | null;
+            item?: components["schemas"]["JiraDetail"] | null;
+            choices?: components["schemas"]["JiraChoices"] | null;
+            /** Fixes */
+            fixes?: string[];
+            preview?: components["schemas"]["JiraPreview"] | null;
+        };
         /** DirectoryView */
         DirectoryView: {
             catalog: components["schemas"]["Catalog"];
@@ -1275,7 +1323,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "source" | "facts" | "gaps" | "draft" | "review" | "risk" | "check" | "ask" | "plan" | "edit" | "jira" | "gitlab" | "condition" | "approval" | "feishu";
+            kind: "source" | "facts" | "gaps" | "draft" | "review" | "risk" | "check" | "ask" | "plan" | "edit" | "jira" | "gitlab" | "condition" | "approval" | "feishu" | "detail" | "comment" | "assign" | "fix" | "version" | "transition" | "workitem" | "summary";
             /** Name */
             name: string;
             /** When */
@@ -1290,6 +1338,10 @@ export interface components {
             model?: string | null;
             /** Format */
             format?: ("follow" | "questions" | "accept") | null;
+            /** Target */
+            target?: ("source" | "fix") | null;
+            /** Prefill */
+            prefill?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2133,6 +2185,31 @@ export interface components {
              * @default false
              */
             refreshable: boolean;
+            /**
+             * Ticket
+             * @default
+             */
+            ticket: string;
+            /**
+             * Fix Key
+             * @default
+             */
+            fix_key: string;
+            /**
+             * Receipt
+             * @default
+             */
+            receipt: string;
+            /**
+             * Work Item
+             * @default
+             */
+            work_item: string;
+            /**
+             * Verified Owner
+             * @default
+             */
+            verified_owner: string;
             /** Mr State */
             mr_state?: ("opened" | "merged" | "closed" | "locked") | null;
             /** Expires */
@@ -2209,7 +2286,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "submit" | "confirm_model" | "confirm_read" | "approve" | "reject" | "renew" | "send" | "reconcile" | "cancel";
+            action: "submit" | "simulate_action" | "confirm_model" | "confirm_read" | "approve" | "reject" | "renew" | "send" | "reconcile" | "cancel";
             /** Node */
             node?: string | null;
             /**
@@ -2235,6 +2312,10 @@ export interface components {
             destination: string;
             /** Notification Blocked */
             notification_blocked: string;
+            /** Workitem Blocked */
+            workitem_blocked: string;
+            /** Actions Blocked */
+            actions_blocked: string;
             /** Jira Blocked */
             jira_blocked: string;
             /** Gitlab Blocked */
@@ -3237,6 +3318,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Flow"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    desk_action_api_v1_studio_runs__rid__desk__node__post: {
+        parameters: {
+            query?: {
+                project?: string;
+            };
+            header?: never;
+            path: {
+                rid: string;
+                node: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskCommand"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskResponse"];
                 };
             };
             /** @description Validation Error */

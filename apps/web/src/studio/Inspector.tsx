@@ -16,8 +16,12 @@ import {
   X,
   AlertCircle,
 } from 'lucide-react'
+import DeskStep from './DeskStep'
 import { Pict } from './Canvas'
 import {
+  canTarget,
+  deskKinds,
+  prefills,
   conditions,
   ruleLabels,
   focusLabels,
@@ -202,6 +206,52 @@ export function Fields({
             </select>
           </label>
         )}
+        {deskKinds.includes(k) && (
+          <>
+            {canTarget.includes(k) && (
+              <label>
+                处理对象
+                <select
+                  value={n.target || 'source'}
+                  onChange={(e) => update({ ...n, target: e.target.value as Step['target'] })}
+                >
+                  <option value="source">当前 Jira</option>
+                  <option value="fix">关联的 FMS Fix</option>
+                </select>
+              </label>
+            )}
+            {prefills[k] && (
+              <label>
+                预填{prefills[k]}（可选）
+                <textarea
+                  className="st-input"
+                  rows={k === 'comment' ? 4 : 2}
+                  maxLength={500}
+                  placeholder="留空，运行时填写"
+                  value={n.prefill || ''}
+                  onChange={(e) => update({ ...n, prefill: e.target.value })}
+                />
+              </label>
+            )}
+            <p>
+              {k === 'detail'
+                ? '运行时核对实时描述和关联。正文不写入历史，也不会传给模型。'
+                : k === 'fix'
+                  ? '创建 FMS Task 并关联原单，或选用已关联的 Fix。后续步骤沿用确认的编号。'
+                  : k === 'version' || k === 'transition'
+                    ? '处理已确定的 Fix。预填名称需要与 Jira 选项唯一匹配，运行时可修改。'
+                    : '默认值会随模板保存，请勿填写凭据。'}
+            </p>
+            <div className="st-note">
+              真实操作逐项打开核对，预览后由你确认写入。请将工作台操作依次串联在起草前。
+            </div>
+          </>
+        )}
+        {k === 'summary' && (
+          <p>
+            按流程顺序汇总上游已完成的核验与操作，保留编号和结果。直接连接人工确认即可编辑这份摘要。省略评论正文、描述和模型建议。
+          </p>
+        )}
         {n.model && (
           <>
             <label>
@@ -372,6 +422,7 @@ export function Fields({
 }
 export type Action = { action: S['StepCommand']['action']; node?: string; text?: string }
 export function RunPanel({
+  updated,
   graph,
   walk,
   selected,
@@ -384,6 +435,7 @@ export function RunPanel({
   tz,
 }: {
   graph: Graph
+  updated?: (r: S['Instance']) => void
   walk: Walk
   selected: string
   select: (id: string) => void
@@ -398,6 +450,7 @@ export function RunPanel({
   const n = graph.nodes.find((n) => n.id === selected)!,
     s = walk.steps[selected],
     sim = !!sample,
+    desk = deskKinds.includes(n.kind),
     approval = n.kind === 'approval',
     send = n.kind === 'feishu',
     read = ['jira', 'gitlab'].includes(n.kind),
@@ -498,7 +551,17 @@ export function RunPanel({
             </p>
           </div>
         )}
-        {open && s.status === 'WAITING' && !approval ? (
+        {desk && s.ticket && (
+          <div className="st-note">
+            处理对象　<strong>{s.ticket}</strong>
+          </div>
+        )}
+        {desk && s.work_item && (
+          <a className="link" href={s.work_item} target="_blank" rel="noreferrer">
+            查看 GitLab 工作项 ↗
+          </a>
+        )}
+        {open && s.status === 'WAITING' && !approval && !desk ? (
           <textarea
             className="st-input"
             aria-label="步骤内容"
@@ -542,17 +605,44 @@ export function RunPanel({
           <ShieldCheck size={15} />
           {sim
             ? '本地推演，不访问外部系统，不保存运行记录。'
-            : send
+            : desk
               ? mock
-                ? '仅模拟通知，不发送真实消息。'
-                : '发送前会复核 Jira 和已查询的 MR，发送后核对消息编号、接收群和正文。'
-              : approval
-                ? '审批只针对以上定稿，通过后不会自动发送。'
-                : '不修改原始事项。未提交的输入在刷新后会丢失。'}
+                ? '本地模拟，不修改 Jira 或 GitLab。'
+                : n.kind === 'detail'
+                  ? '打开并查看实时描述与关联，只读核对。'
+                  : '打开工作台，核对目标与实时数据。预览并确认后才写入。'
+              : send
+                ? mock
+                  ? '仅模拟通知，不发送真实消息。'
+                  : '发送前会复核 Jira 和已查询的 MR，发送后核对消息编号、接收群和正文。'
+                : approval
+                  ? '审批只针对以上定稿，通过后不会自动发送。'
+                  : '本步不修改原始事项。未提交的输入在刷新后会丢失。'}
         </div>
       </div>
       <div className="st-actions">
-        {open && expired && ['CONSENT', 'WAITING'].includes(s.status) ? (
+        {desk &&
+        updated &&
+        ((open && s.status === 'WAITING') ||
+          (walk.state === 'UNKNOWN' && s.status === 'UNKNOWN')) ? (
+          mock ? (
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={() => action({ action: 'simulate_action', node: n.id })}
+            >
+              模拟执行此步
+            </button>
+          ) : (
+            <DeskStep
+              key={n.id + ':' + (walk as S['Instance']).revision}
+              node={n}
+              run={walk as S['Instance']}
+              updated={updated}
+              disabled={busy}
+            />
+          )
+        ) : open && expired && ['CONSENT', 'WAITING'].includes(s.status) ? (
           <button
             className="btn primary"
             disabled={busy}

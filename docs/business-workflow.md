@@ -1,6 +1,6 @@
-# Seal v0.14 · 用业务节点处理一条交付事项
+# Seal v0.15 · 用业务节点处理一条交付事项
 
-[工作流配置与批量运行](workflow-guide.md) · [安装与升级](../README.md) · [画布基础](studio.md) · [连接管理](connections.md) · [服务端配置模板](../.env.example)
+[工作台操作节点](desk-nodes.md) · [工作流配置与批量运行](workflow-guide.md) · [安装与升级](../README.md) · [画布基础](studio.md) · [连接管理](connections.md) · [服务端配置模板](../.env.example)
 
 英国 POF 工作项直接沿用代码仓库。默认选择 `project-code/pof/fms`，请先在连接管理中心检查它是否为可读取的具体项目。参见[团队配置](uk-pof-pilot.md)。
 

@@ -307,3 +307,46 @@ test('Jira 变化后单条刷新，核对新快照后才能重新发起', async 
   await button(page, '开始运行').click()
   await expect.poll(() => submitted).toEqual([oldRef, 'new-snapshot'])
 })
+
+test('工作台模板可预填、试运行并在批量启动后逐项等待', async ({ page }) => {
+  await library(page)
+  await button(page, '从模板创建 FMS 修复交付').click()
+  for (const kind of [
+    'detail',
+    'comment',
+    'assign',
+    'fix',
+    'version',
+    'transition',
+    'workitem',
+    'summary',
+  ]) {
+    await expect(page.locator('[data-tool=' + kind + ']')).toHaveCount(1)
+  }
+  await page.locator('.st-node[data-kind=workitem]').click()
+  await expect(page.getByLabel('处理对象')).toHaveValue('fix')
+  await page.getByLabel('预填代码仓路径（可选）').fill('project-code/pof/fms/task_executor')
+  await page.locator('.st-node[data-kind=version]').click()
+  await page.getByLabel('预填版本名称（可选）').fill('POF 3.2')
+  await button(page, '试运行').click()
+  await expect(page.getByLabel('步骤内容')).toHaveValue(/FMS-7001.*POF 3.2/)
+  await button(page, '退出试运行').click()
+  await publish(page)
+  await button(page, '返回模板库').click()
+  const row = page.locator('.st-listrow').filter({ hasText: 'FMS 修复交付' })
+  await row.getByRole('button', { name: '批量运行' }).click()
+  await button(page, '全选当前结果').click()
+  await button(page, '开始批量运行').click()
+  await expect(page.locator('.st-batch')).toBeVisible()
+  await row.first().click()
+  for (const kind of ['fix', 'version', 'workitem', 'transition']) {
+    await expect(page.locator('.st-node[data-kind=' + kind + '].WAITING')).toBeVisible()
+    await button(page, '模拟执行此步').click()
+  }
+  await expect(page.getByLabel('步骤内容')).toHaveValue(/POF 3.2/)
+  await page.setViewportSize({ width: 375, height: 780 })
+  await expect(page.locator('.st-node[data-kind=summary].DONE')).toBeVisible()
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+  ).toBeLessThanOrEqual(0)
+})

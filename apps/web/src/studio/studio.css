@@ -1182,3 +1182,52 @@ button.st-listrow:hover {
     padding-inline: 9px;
   }
 }
+
+.st-desk-seeds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
+  gap: 12px;
+  margin: -12px 0 22px;
+}
+.st-desk-seeds button {
+  background: #fff;
+  border: 1px solid var(--sline);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  color: #202748;
+  transition: border-color 0.15s;
+}
+.st-desk-seeds button:hover {
+  border-color: #9798f5;
+}
+.st-desk-seeds button > svg {
+  margin-left: auto;
+  color: #93a0bc;
+  flex: none;
+}
+.st-desk-seeds strong {
+  font-size: 14px;
+}
+.st-desk-seeds small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.65;
+  color: #7080a0;
+}
+.st-desk-seeds small:last-child {
+  color: #5559d9;
+}
+.st-desk-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 11px;
+  color: #5a5ede;
+  background: #efefff;
+}

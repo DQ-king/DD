@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import {
   available,
+  deskKinds,
   ruleLabels,
   kinds,
   stageNames,
@@ -146,6 +147,23 @@ type Options = {
   walk?: Walk
   frame: number
 }
+// Long desk workflows have a single execution path. Fold the display only,
+// keeping the graph and any custom drag offsets in the original coordinates.
+function deskPath(g: Graph) {
+  if (
+    g.nodes.length < 5 ||
+    !g.nodes.some((n) => deskKinds.includes(n.kind)) ||
+    g.edges.length !== g.nodes.length - 1
+  )
+    return []
+  const path = ['source']
+  while (path.length < g.nodes.length) {
+    const next = g.edges.filter(([a]) => a === path.at(-1))
+    if (next.length !== 1 || path.includes(next[0][1])) return []
+    path.push(next[0][1])
+  }
+  return path
+}
 function Board({ graph: g, engines, selection, select, edit, walk, frame }: Options) {
   const ref = useRef<HTMLDivElement>(null)
   const flow = useReactFlow<Block, Link>()
@@ -168,14 +186,26 @@ function Board({ graph: g, engines, selection, select, edit, walk, frame }: Opti
   }, [frame, vertical])
   // Fold the signed-off steps below the preparation graph on wide screens.
   // The editor still stores ordinary left-to-right coordinates, including manual offsets.
+  const path = vertical ? [] : deskPath(g)
+  const columns = path.length > 9 ? 4 : 3
   const bend = g.edges.find(([, b]) => b === 'review')?.[0]
   const folding =
-    !vertical && !!bend && g.nodes.some((n) => n.kind === 'approval') && !!g.layout?.[bend]
+    !vertical &&
+    !path.length &&
+    !!bend &&
+    g.nodes.some((n) => n.kind === 'approval') &&
+    !!g.layout?.[bend]
   const tailKinds: Kind[] = ['review', 'approval', 'feishu']
   const base = Math.max(
     ...g.nodes.filter((n) => !tailKinds.includes(n.kind)).map((n) => g.layout?.[n.id]?.y || 0),
   )
   function offset(id: string) {
+    const index = path.indexOf(id)
+    if (index >= 0) {
+      const row = Math.floor(index / columns),
+        col = index % columns
+      return { x: ((row % 2 ? columns - 1 - col : col) - index) * (width + 76), y: row * 166 }
+    }
     const k = g.nodes.find((n) => n.id === id)?.kind
     const i = k ? tailKinds.indexOf(k) : -1
     if (!folding || i < 0) return { x: 0, y: 0 }
@@ -185,7 +215,9 @@ function Board({ graph: g, engines, selection, select, edit, walk, frame }: Opti
     const p = g.layout?.[n.id] || { x: 0, y: 0 },
       status = walk?.steps[n.id]?.status
     const shift = offset(n.id)
-    const reverse = folding && tailKinds.includes(n.kind)
+    const index = path.indexOf(n.id)
+    const reverse =
+      index >= 0 ? Math.floor(index / columns) % 2 === 1 : folding && tailKinds.includes(n.kind)
     const desc = status
       ? stageNames[status]
       : n.model
@@ -196,7 +228,9 @@ function Board({ graph: g, engines, selection, select, edit, walk, frame }: Opti
           ? ruleLabels[n.rule]
           : n.when
             ? conditions[n.when]
-            : kinds[n.kind][3]
+            : n.target === 'fix'
+              ? '关联 Fix'
+              : kinds[n.kind][3]
     return {
       id: n.id,
       type: 'block',
@@ -212,13 +246,13 @@ function Board({ graph: g, engines, selection, select, edit, walk, frame }: Opti
       data: {
         step: n,
         inbound:
-          vertical || (folding && n.kind === 'review')
+          vertical || (index > 0 && index % columns === 0) || (folding && n.kind === 'review')
             ? Position.Top
             : reverse
               ? Position.Right
               : Position.Left,
         outbound:
-          vertical || (folding && n.id === bend)
+          vertical || (index >= 0 && index % columns === columns - 1) || (folding && n.id === bend)
             ? Position.Bottom
             : reverse
               ? Position.Left

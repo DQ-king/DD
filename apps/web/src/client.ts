@@ -141,6 +141,11 @@ export const client = {
   startGraph: (body: Schema['StartGraph'], key: string) =>
     post<Schema['Instance']>('/studio/runs', body, key),
   graphRun: (id: string) => api<Schema['Instance']>('/studio/runs/' + encodeURIComponent(id)),
+  deskStep: (id: string, node: string, body: Schema['DeskCommand']) =>
+    post<Schema['DeskResponse']>(
+      '/studio/runs/' + encodeURIComponent(id) + '/desk/' + encodeURIComponent(node),
+      body,
+    ),
   step: (id: string, body: Schema['StepCommand']) =>
     post<Schema['Instance']>('/studio/runs/' + encodeURIComponent(id) + '/advance', body),
   flowOptions: (evidence: string) =>

@@ -1,4 +1,4 @@
-# Seal 0.14 · 从 Jira 原单创建 FMS Task 和 GitLab 工作项
+# Seal 0.15 · 从 Jira 原单创建 FMS Task 和 GitLab 工作项
 
 ## 本机配置与权限变化
 
@@ -7,7 +7,7 @@
 - 已接通 Jira 时可直接使用。旧 `SEAL_JIRA_WRITE_ENABLED=false`、`SEAL_ALLOWED_JIRA_PROJECTS` 和 `SEAL_ALLOWED_GITLAB_PROJECTS` 可留在原文件里，本机手动操作不再受它们限制。只需要查看时请使用只读凭据。暂停连接仍会阻止该服务的请求。
 - 在「配置中心 → 项目管理」维护来源项目和代码仓，在「人员管理」勾选工作台要统计的人。项目成员列表用于汇总和选人。手动输入 Jira 账号可以分配给名单外的同事。Data Center 使用用户名，Cloud 使用 accountId。
 - GitLab 在「连接管理 → 本机配置 → GitLab」中保存 HTTPS 根地址和 Token。只读可用 `read_api`，创建 Issue 通常需要 `api` 和目标仓库项目权限。测试连接只检查读取，不会写测试数据。
-- 单独启动的受管 API 仍遵守部署授权。模型和可视化工作流没有 Jira 或 GitLab 写入入口。飞书配置不变。
+- 单独启动的受管 API 仍遵守部署授权。本机个人版可在[工作流节点](desk-nodes.md)使用相同的实时表单、确认和读回机制。模型无写入权限。飞书配置不变。
 
 ## 日常操作
 

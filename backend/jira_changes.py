@@ -157,7 +157,7 @@ def prepare(desk: Desk, key: str, edit: JiraEdit):
         if item.versions == [name] or list(options.versions.values()).count(name) != 1:
             raise Problem(409, "版本未变更或名称不唯一，请核对。")
         payload = {"fields": {"fixVersions": [{"id": edit.version}]}}
-        proof.update(version=edit.version)
+        proof.update(version=edit.version, version_name=name)
         lines.append("替换 Fix Version/s　" + ("、".join(item.versions) or "未设置") + " → " + name)
     else:
         if edit.transition not in options.transitions:
@@ -237,26 +237,26 @@ class JiraApprovals:
         # Regenerated on restart. No reusable approval or business text is stored locally.
         self.secret = secrets.token_bytes(32)
 
-    def sign(self, key, edit, actor, lines, proof, expires):
-        value = digest(key, edit.model_dump(), actor, lines, proof, expires)
+    def sign(self, key, edit, actor, lines, proof, expires, context):
+        value = digest(key, edit.model_dump(), actor, lines, proof, expires, context)
         return hmac.new(self.secret, value.encode(), hashlib.sha256).hexdigest()
 
-    def preview(self, desk, key, edit):
+    def preview(self, desk, key, edit, *, context=""):
         _, actor, lines, _, _, _, proof = prepare(desk, key, edit)
         expires = time.time() + TTL
         return JiraPreview(
             actor=actor,
             lines=lines,
             expires=expires,
-            signature=self.sign(key, edit, actor, lines, proof, expires),
+            signature=self.sign(key, edit, actor, lines, proof, expires, context),
         )
 
-    def confirm(self, desk, key, approval):
+    def confirm(self, desk, key, approval, *, context="", reserve=None):
         p, edit = approval.preview, approval.edit
         if p.expires <= time.time():
             raise Problem(409, "确认已过期，请重新预览。")
         issue, actor, lines, method, path, payload, proof = prepare(desk, key, edit)
-        token = self.sign(key, edit, actor, lines, proof, p.expires)
+        token = self.sign(key, edit, actor, lines, proof, p.expires, context)
         if actor != p.actor or lines != p.lines or not secrets.compare_digest(token, p.signature):
             raise Problem(409, "预览与最新内容不一致或服务已重启，请重新预览。")
         # Checking dynamic choices can take several API calls. Read the original again last.
@@ -264,7 +264,7 @@ class JiraApprovals:
             raise Problem(409, "准备提交时 Jira 已有变化，请刷新并重新确认。")
         slot = desk.slot(issue)
         # One Fix per origin, even after edits, membership changes or switching a PAT.
-        identity = p.signature
+        identity = digest(context, p.signature) if context else p.signature
         fingerprint = (
             digest(slot, "create")
             if edit.action == "create"
@@ -282,6 +282,8 @@ class JiraApprovals:
                 existing = s.get(JiraChange, identity)
                 if existing:
                     raise Problem(409, "这次操作已提交，请刷新核验，不能重复执行。")
+                if reserve:
+                    reserve(s, identity)
                 s.add(
                     JiraChange(
                         id=identity,
@@ -325,11 +327,16 @@ class JiraApprovals:
             pass  # Never turn a timeout or failed readback into permission to repeat the write.
         return self.finish(desk, identity, state, proof)
 
-    def reconcile(self, desk, key):
+    def reconcile(self, desk, key, *, expected=None):
         issue = desk.load(key)
         with desk.directory.db.session() as s:
             record = s.scalar(select(JiraChange).where(JiraChange.slot == desk.slot(issue)))
-            if not record or record.issue != key or record.owner != digest(desk.actor()):
+            if (
+                not record
+                or (expected and record.id != expected)
+                or record.issue != key
+                or record.owner != digest(desk.actor())
+            ):
                 raise Problem(403, "没有当前 Jira 账号可核验的待处理操作。")
             proof = dict(record.proof)
         if not verify(desk, key, proof):

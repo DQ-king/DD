@@ -9,6 +9,7 @@ from sqlalchemy.orm import load_only
 from .contracts import Closed, Problem
 from .database import IssueFlow, Observation, Run, StudioRelease, StudioRun, StudioTemplate
 from .flows import GOALS
+from .graph import DESK
 from .ledger import utc
 from .preferences import scoped
 from .studio import Studio, stages, state
@@ -50,6 +51,8 @@ def waiting(studio, row, release, revision):
     kinds = {node["id"]: node["kind"] for node in release.graph["nodes"]}
     if state(row) == "UNKNOWN":
         for key, step in steps.items():
+            if step.status == "UNKNOWN" and kinds[key] in DESK:
+                return "unknown", "工作台操作待核验", "只读核验", None
             if step.status == "UNKNOWN" and kinds[key] == "feishu" and not step.simulated:
                 if step.message_id:
                     return "unknown", "投递待对账", "查看对账", None
@@ -64,6 +67,8 @@ def waiting(studio, row, release, revision):
             if step.status != status:
                 continue
             kind = kinds[key]
+            if kind in DESK:
+                return "confirm", DESK[kind], "继续流程", None
             if kind in ("approval", "feishu"):
                 prefix = "模拟 · " if step.simulated else ""
                 reason = "待审批" if kind == "approval" else "待确认通知"

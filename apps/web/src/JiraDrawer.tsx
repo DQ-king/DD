@@ -20,7 +20,7 @@ const labels: Record<Action, string> = {
   version: '设置版本',
   transition: '流转状态',
 }
-function draft(item: JiraDetail, action: Action): JiraEdit {
+export function draft(item: JiraDetail, action: Action): JiraEdit {
   return {
     snapshot: item.snapshot,
     action,
@@ -73,19 +73,21 @@ function Choices({
   )
 }
 
-function EditFields({
+export function EditFields({
+  only,
   item,
   choices,
   edit,
   change,
 }: {
+  only?: 'comment' | 'assign'
   item: JiraDetail
   choices: JiraChoices
   edit: JiraEdit
   change: (v: Partial<JiraEdit>) => void
 }) {
   const { action } = edit
-  const [custom, setCustom] = useState(false)
+  const [custom, setCustom] = useState(!!edit.owner && !choices.members?.[edit.owner])
   const people = Object.fromEntries(
     Object.entries(choices.members || {}).map(([id, name]) => [id, name + ' · ' + id]),
   )
@@ -154,7 +156,7 @@ function EditFields({
           />
         </>
       )}
-      {(action === 'follow' || action === 'create') && (
+      {((action === 'follow' && only !== 'comment') || action === 'create') && (
         <>
           {custom || !Object.keys(people).length ? (
             <label>
@@ -162,7 +164,7 @@ function EditFields({
               <input
                 value={edit.owner}
                 maxLength={150}
-                required={action === 'create'}
+                required={action === 'create' || only === 'assign'}
                 placeholder="输入目标账号"
                 onChange={(e) => change({ owner: e.target.value })}
               />
@@ -172,8 +174,8 @@ function EditFields({
               label={action === 'create' ? 'Fix 负责人' : '负责人'}
               options={people}
               value={edit.owner}
-              optional={action === 'follow'}
-              placeholder={action === 'follow' ? '保留原负责人' : '请选择'}
+              optional={action === 'follow' && only !== 'assign'}
+              placeholder={action === 'follow' && only !== 'assign' ? '保留原负责人' : '请选择'}
               change={(owner) => change({ owner })}
             />
           )}
@@ -191,12 +193,15 @@ function EditFields({
           )}
         </>
       )}
-      {action === 'follow' && (
+      {action === 'follow' && only !== 'assign' && (
         <label>
           评论
           <textarea
             rows={4}
-            placeholder="可单独评论、单独转派，或一起提交"
+            required={only === 'comment'}
+            placeholder={
+              only === 'comment' ? '填写要发布的 Jira 评论' : '可单独评论、单独转派，或一起提交'
+            }
             value={edit.comment}
             maxLength={4000}
             onChange={(e) => change({ comment: e.target.value })}

@@ -39,6 +39,7 @@ from .flows import (
     source,
 )
 from .graph import (
+    DESK,
     READS,
     Graph,
     NodeKey,
@@ -49,6 +50,7 @@ from .graph import (
     compile_graph,
     input_fields,
     progress,
+    simulate_action,
 )
 from .ledger import item_view, log_event, utc
 from .routing import provider_config
@@ -103,6 +105,8 @@ class StudioHome(Closed):
     repositories: list[str]
     destination: str
     notification_blocked: str
+    workitem_blocked: str
+    actions_blocked: str
     jira_blocked: str
     gitlab_blocked: str
     templates: list[Template]
@@ -130,6 +134,7 @@ class BatchStart(Closed):
 class StepCommand(Revision):
     action: Literal[
         "submit",
+        "simulate_action",
         "confirm_model",
         "confirm_read",
         "approve",
@@ -260,7 +265,7 @@ class Studio:
             project = catalog.project(scope.project)
             destination, blocked = business.destination(scope, catalog)
             repos = business.repositories(scope, project)
-            jira_blocked = gitlab_blocked = ""
+            jira_blocked = gitlab_blocked = workitem_blocked = ""
             if scope.mode == "jira":
                 if "jira" in catalog.paused_connections or not scope.jira_token:
                     jira_blocked = "请配置 Jira 并恢复连接"
@@ -269,11 +274,15 @@ class Studio:
                     or not scope.gitlab_url
                     or not scope.gitlab_token
                 ):
-                    gitlab_blocked = "请配置 GitLab 并恢复连接"
+                    gitlab_blocked = workitem_blocked = "请配置 GitLab 并恢复连接"
                 elif not repos:
                     gitlab_blocked = "请在项目管理中配置可用的代码仓"
             return StudioHome(
                 repositories=repos,
+                workitem_blocked=workitem_blocked,
+                actions_blocked="工作台操作节点需要本机个人版"
+                if scope.mode == "jira" and not scope.personal
+                else "",
                 jira_blocked=jira_blocked,
                 gitlab_blocked=gitlab_blocked,
                 destination=destination,
@@ -553,8 +562,19 @@ class Studio:
             raise Problem(403, blocked)
         steps = {}
         for n in graph.nodes:
+            if n.kind in DESK and scope.mode == "jira":
+                self.directory.guard_query(s, scope)
+                if not scope.personal or not scope.jira_token or not scope.access_key:
+                    raise Problem(403, "请在本机个人版配置 Jira 工作台")
+                if n.kind == "workitem" and (
+                    not scope.gitlab_url
+                    or not scope.gitlab_token
+                    or "gitlab" in catalog.paused_connections
+                ):
+                    raise Problem(403, "请配置 GitLab 并恢复连接")
             step = Stage(
-                simulated=scope.mode == "fixture" and n.kind in (*READS, "approval", "feishu")
+                simulated=scope.mode == "fixture"
+                and n.kind in (*READS, *DESK, "approval", "feishu")
             )
             if n.kind in READS:
                 step.engine = "只读查询"
@@ -680,7 +700,15 @@ class Studio:
                 "reconcile",
             ) and (step.recipient != body.recipient or step.fields != body.fields):
                 raise Problem(409, "请核对本次接收方及字段")
-            if body.action == "renew" and run.needs_approval and k in ("approval", "feishu"):
+            if k in DESK:
+                if (
+                    step.status != "WAITING"
+                    or not step.simulated
+                    or body.action != "simulate_action"
+                ):
+                    raise Problem(409, "请从该节点打开工作台，核对并确认本次操作")
+                simulate_action(node, step)
+            elif body.action == "renew" and run.needs_approval and k in ("approval", "feishu"):
                 for n in graph.nodes:
                     if n.kind in ("approval", "feishu"):
                         old = steps[n.id]
@@ -821,10 +849,20 @@ class Studio:
                 mr = next(
                     (v for v in run.steps.values() if v.mr_state and v.status == "DONE"), None
                 )
+                # An approved transfer can change the expected owner of this run.
+                # Retain the original observation and still require a live member check.
+                expected = run.item
+                order, _ = compile_graph(graph)
+                for earlier in order:
+                    action = run.steps[earlier.id]
+                    if action.verified_owner and action.ticket == run.item.key:
+                        expected = expected.model_copy(
+                            update={"assignee": scope.people.get(action.verified_owner, "")}
+                        )
                 value = business.execute(
                     scope,
                     self.transport,
-                    run.item,
+                    expected,
                     external_id,
                     node.kind,
                     step,

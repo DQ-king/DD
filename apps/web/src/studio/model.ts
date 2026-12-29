@@ -1,5 +1,12 @@
 import dagre from '@dagrejs/dagre'
 import {
+  MessageSquareText,
+  UserRoundCheck,
+  FileSearch,
+  Tags,
+  ListTodo,
+  CirclePlus,
+  ArrowRightLeft,
   SearchCheck,
   GitPullRequest,
   GitFork,
@@ -33,6 +40,14 @@ export const kinds = {
   gaps: ['待确认信息', CircleHelp, 'amber', '本地规则'],
   draft: ['生成跟进草稿', Sparkles, 'purple', '模型起草'],
   review: ['人工确认', CheckCheck, 'blue', '人工节点'],
+  summary: ['处理摘要', ClipboardList, 'purple', '本地汇总证据'],
+  detail: ['查看 Jira 详情', FileSearch, 'sky', '描述与关联'],
+  comment: ['发表评论', MessageSquareText, 'blue', 'Jira · 确认写入'],
+  assign: ['转派负责人', UserRoundCheck, 'blue', 'Jira · 确认写入'],
+  fix: ['创建或选用 Fix', CirclePlus, 'green', 'FMS · Task'],
+  version: ['设置 Fix 版本', Tags, 'green', 'Fix Version/s'],
+  transition: ['流转 Fix 状态', ArrowRightLeft, 'green', 'Jira 工作流'],
+  workitem: ['建 GitLab 工作项', ListTodo, 'orange', '代码仓 · Issue'],
   jira: ['Jira 查询', SearchCheck, 'sky', '核对实时快照'],
   gitlab: ['GitLab 查询', GitPullRequest, 'orange', '核验关联 MR'],
   condition: ['条件判断', GitFork, 'amber', '分支规则'],
@@ -46,7 +61,40 @@ export const kinds = {
 } as const
 export const fixed: Kind[] = ['source', 'review']
 export const core: Kind[] = ['source', 'facts', 'gaps', 'draft', 'review']
-export const prepare: Kind[] = ['jira', 'gitlab', 'condition', 'risk', 'check', 'plan', 'ask']
+export const deskKinds: Kind[] = [
+  'detail',
+  'comment',
+  'assign',
+  'fix',
+  'version',
+  'transition',
+  'workitem',
+]
+export const canTarget: Kind[] = ['detail', 'comment', 'assign', 'workitem']
+export const prefills: Partial<Record<Kind, string>> = {
+  comment: '评论正文',
+  assign: '负责人账号',
+  fix: 'Fix 负责人账号',
+  version: '版本名称',
+  transition: '目标状态名称',
+  workitem: '代码仓路径',
+}
+export function deskSetup(g: Graph, home: S['StudioHome']) {
+  if (!g.nodes.some((n) => deskKinds.includes(n.kind))) return ''
+  const git = g.nodes.some((n) => n.kind === 'workitem')
+  return home.actions_blocked || home.jira_blocked || (git ? home.workitem_blocked : '')
+}
+export const prepare: Kind[] = [
+  ...deskKinds,
+  'summary',
+  'jira',
+  'gitlab',
+  'condition',
+  'risk',
+  'check',
+  'plan',
+  'ask',
+]
 export const tail: Kind[] = ['approval', 'feishu']
 export const available: Kind[] = [...prepare, 'edit', ...tail]
 export const ruleLabels = {
@@ -85,6 +133,7 @@ export const createNode = (kind: Kind, id: string): Step => ({
   id,
   kind,
   name: kinds[kind][0],
+  ...(canTarget.includes(kind) ? { target: 'source' as const } : {}),
   ...(kind === 'condition' ? { rule: 'high' } : {}),
   ...(kind === 'ask' ? { question: '还需要补充哪些信息？' } : {}),
   ...(kind === 'draft'
@@ -189,6 +238,36 @@ export function linkError(g: Graph, a: string, b: string) {
   return reaches(b) ? '连线形成循环，无法接回上游' : ''
 }
 export function problem(g: Graph) {
+  const actions = g.nodes.filter((n) => deskKinds.includes(n.kind))
+  const upstream = (id: string): Set<string> => {
+    const prior = new Set<string>()
+    const queue = [id]
+    while (queue.length) {
+      const current = queue.pop()
+      for (const [a, b] of g.edges)
+        if (b === current && !prior.has(a)) {
+          prior.add(a)
+          queue.push(a)
+        }
+    }
+    return prior
+  }
+  for (const n of actions) {
+    const before = upstream(n.id)
+    for (const other of actions) {
+      if (n.id === other.id) continue
+      if (!before.has(other.id) && !upstream(other.id).has(n.id))
+        return '工作台操作请放在同一条分支上，按先后顺序连接'
+      if (
+        n.kind === 'fix' &&
+        before.has(other.id) &&
+        (other.kind === 'fix' ||
+          other.target === 'fix' ||
+          ['version', 'transition'].includes(other.kind))
+      )
+        return '创建或选用 Fix 只能放一次，并排在其他 Fix 操作之前'
+    }
+  }
   if (!g.nodes.some((n) => n.kind === 'draft') && g.nodes.some((n) => n.kind === 'edit'))
     return '请先添加草稿，或移除润色步骤'
   const sink = g.nodes.some((n) => n.kind === 'feishu')
@@ -245,6 +324,8 @@ export function parseFile(text: string) {
       const result = createNode(n.kind, n.id)
       if (typeof n.name !== 'string') throw Error('请核对节点名称')
       result.name = n.name
+      if (canTarget.includes(n.kind) && n.target === 'fix') result.target = 'fix'
+      if (prefills[result.kind] && typeof n.prefill === 'string') result.prefill = n.prefill
       if (result.model && typeof n.model === 'string')
         result.model = demo
           ? ({ gpt: 'openai_gpt', dsh: 'DSH', kimi: 'kimi_plan' }[n.model as string] ?? n.model)

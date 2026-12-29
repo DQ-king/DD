@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Modal, Select } from 'antd'
 import { ShieldCheck, RefreshCw } from 'lucide-react'
 import { client, type Config, dateOf, type Item, reason } from '../client'
+import { deskKinds, deskSetup } from './model'
 import type { Instance, Release, S, Template } from './model'
 
 type Binding = { repo: string; iid: string }
@@ -64,6 +65,7 @@ export default function Launch({ launch, cfg, home, items, cancel, started, batc
       .map((n) => ({ n, m: home.engines.find((m) => m.id === n.model) })) || []
   const noModel = mode === 'assist' && routes.some(({ m }) => !m || !!m.reason)
   const block =
+    (current && deskSetup(current.graph, home)) ||
     ((hasSend || has('jira')) && home.jira_blocked) ||
     (hasMR && home.gitlab_blocked) ||
     (hasSend && home.notification_blocked)
@@ -279,6 +281,13 @@ export default function Launch({ launch, cfg, home, items, cancel, started, batc
           )
         })}
         {previous && <p>已读取最新 Jira。重新发起将生成独立记录，原定稿和审批不会沿用。</p>}
+        {current?.graph.nodes.some((n) => deskKinds.includes(n.kind)) && (
+          <div className="st-note">
+            {cfg.source === 'fixture'
+              ? '工作台操作仅模拟，不写入外部系统。'
+              : '每个工作台操作会等待你打开核对。逐项预览并确认后才会写入，取消流程不会撤销已完成的变更。'}
+          </div>
+        )}
         {hasMR && cfg.local_config && (
           <p>使用你指定的 MR，标题和描述无需包含 Jira 编号。请核对每一行的对应关系。</p>
         )}
